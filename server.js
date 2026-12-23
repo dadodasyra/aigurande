@@ -21,6 +21,13 @@ app.use((req, res, next) => {
     next();
 });
 
+// Used by the deploy script: answers only if the database does
+app.get('/api/health', (req, res) => {
+    db.get('SELECT COUNT(*) AS users FROM users', (err) => {
+        res.status(err ? 500 : 200).json({ ok: !err });
+    });
+});
+
 // Database setup
 const db = new sqlite3.Database('./database.sqlite', (err) => {
     if (err) {

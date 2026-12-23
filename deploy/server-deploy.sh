@@ -23,7 +23,7 @@ healthy() {
     for i in $(seq 20); do
         sleep 0.5
         if curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null \
-            && curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/lines" 2>/dev/null; then return 0; fi
+            && { curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null || curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/lines" 2>/dev/null; }; then return 0; fi
     done
     return 1
 }
