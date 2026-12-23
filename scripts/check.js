@@ -1,5 +1,5 @@
 // `npm run check`: run by the CI before every deploy, and useful locally before a push.
-// 1. syntax of every JS file  2. no URL that ignores BASE_PATH  3. assets exist
+// 1. syntax of every JS file  2. no absolute URL  3. assets exist
 // 4. boots the server on a new database and exercises the API, access rights included
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
