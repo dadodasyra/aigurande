@@ -36,7 +36,6 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 - **Production setup**: one Node process under pm2 (`cadastre`) with its own port, folder, `.env`, `database.sqlite` and `data/`. An nginx on another machine serves it under `/cadastre/`, strips that prefix, and redirects the two former addresses (`/aigurande/`, `/heissenstein/`). The nginx config is not in this repo.
 - A deploy copies the database to `backups/deploy/` first (last 10 kept), and rolls the code back if the app stops answering.
 - `.env`, `*.sqlite` and `data/` exist only on each machine. **This repo is public**: never commit them, nor the server's address or domain. The CI reads where to deploy from the `DEPLOY_SSH_*` repository secrets.
-- The `heissenstein` branch is the former separate site. It is no longer deployed.
 
 ## Core Patterns & Conventions
 
