@@ -1,12 +1,12 @@
 // The map of one project, at /<project>/. What differs between projects comes from GET /api/project.
 let project = null; // { slug, name, marker, icon, lat, lng, zoom, status, layers, highlighted, canManage }
 
-// Browser storage of this project (all the projects share the same domain)
+// Browser storage of this project
 const PROJECT_SLUG = window.BASE_PATH.split('/').pop();
 window.appStorage = {
-    getItem: key => localStorage.getItem(PROJECT_SLUG + ':' + key),
-    setItem: (key, value) => localStorage.setItem(PROJECT_SLUG + ':' + key, value),
-    removeItem: key => localStorage.removeItem(PROJECT_SLUG + ':' + key)
+    getItem: key => siteStorage.getItem(PROJECT_SLUG + ':' + key),
+    setItem: (key, value) => siteStorage.setItem(PROJECT_SLUG + ':' + key, value),
+    removeItem: key => siteStorage.removeItem(PROJECT_SLUG + ':' + key)
 };
 
 // Image of the project's data: needs the login token, which a plain <img src> can't send

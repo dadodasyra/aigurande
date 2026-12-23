@@ -34,7 +34,7 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 The site is not at the root of its domain, and it doesn't know its own prefix. Call the API with `apiFetch('/api/...')`, which adds `window.BASE_PATH` and the login token (on a map page that is the project's own API). Links in the HTML must be relative. `npm run check` rejects absolute ones.
 
 ### Browser storage
-All the projects share one origin. Use `appStorage` (keys prefixed with the project's slug) for anything about a project; only the session is common (`cadastre:*` in `common.js`).
+All the projects share one origin. Use `appStorage` (keys prefixed with the site's folder and the project's slug) for anything about a project; only the session is common (`siteStorage` in `common.js`). A copy served from a folder ending in `-test` has its own storage and shows a banner.
 
 ### Escaping
 Anything typed by a user goes through `escapeHtml()` before `innerHTML`, and through `jsArg()` in an inline handler: `onclick="edit(${jsArg(name)})"`.

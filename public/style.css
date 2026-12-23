@@ -618,3 +618,19 @@ body.v3d-open #surface-overlay { position: fixed; z-index: 6000; top: 120px; rig
 .v3d-ground { color: #444; }
 .v3d-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 body.v3d-open #panel { z-index: 6000; }
+
+.test-banner {
+    position: fixed;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3000;
+    padding: 4px 12px;
+    border-radius: 8px 8px 0 0;
+    background: #b45309;
+    color: white;
+    font-size: 12px;
+    font-weight: bold;
+    white-space: nowrap;
+    pointer-events: none;
+}
