@@ -1,5 +1,12 @@
 window.BASE_PATH = window.location.pathname.replace(/\/[^\/]*$/, "");
 
+// Every /api call goes through here: adds the base path and the login token
+window.apiFetch = function(path, options = {}) {
+    const headers = { ...options.headers };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    return fetch(window.BASE_PATH + path, { ...options, headers });
+};
+
 let map;
 let geojsonLayer;
 let currentParcelId = null;
@@ -53,16 +60,13 @@ if (urlParams.has('hidden')) {
     isParcelsHidden = localStorage.getItem('isParcelsHidden') === '1';
 }
 
-//currently as 08/04/2026 it's 232 247m² so 23,22ha sur 30 parcelles
-const highlightedParcelSuffixes = new Set(['C0516', 'C0519', 'C0517', 'C0533', 'C0713', 'C0714', 'C0722', 'C0720', 'C0725', 'C0958', 'C0959', 'C0960', 'C0961', 'C0727', 'C0732']);
+// Parcelles en violet : commune d'Aigurande (36001), 15 parcelles, 124 490 m² soit 12,45 ha.
+// Identifiants complets : les mêmes numéros existent aussi à Crozon (36061), à 6 km.
+const highlightedParcelIds = new Set(['C0516', 'C0519', 'C0517', 'C0533', 'C0713', 'C0714', 'C0722', 'C0720', 'C0725', 'C0958', 'C0959', 'C0960', 'C0961', 'C0727', 'C0732'].map(n => '360010000' + n));
 
 function isHighlightedParcelId(parcelId) {
     if (!parcelId) return false;
-    const id = String(parcelId);
-    for (const suffix of highlightedParcelSuffixes) {
-        if (id.endsWith(suffix)) return true;
-    }
-    return false;
+    return highlightedParcelIds.has(String(parcelId));
 }
 
 function formatTime(dateStr) {
@@ -202,7 +206,7 @@ function initMap() {
         .then(data => {
             geojsonLayer = L.geoJSON(data, {
                 style: function (feature) {
-                    const isHighlighted = isHighlightedParcelId(feature?.properties?.id);
+                    const isHighlighted = isHighlightedParcelId(feature?.id || feature?.properties?.id);
                     return {
                         color: isHighlighted ? '#a46cff' : '#3388ff',
                         weight: isHighlighted ? 2 : 1,
@@ -240,6 +244,7 @@ function onEachFeature(feature, layer) {
 }
 
 function openPanel(feature) {
+    if (!token) { openLogin(); return; }
     currentParcelId = feature.id;
     const shortId = currentParcelId.replace(/^360(?:61|01)000/, '');
     document.getElementById('panel-title').innerText = `Parcelle ${shortId}`;
@@ -486,7 +491,7 @@ window.openCommentsModal = function(entityType, id, label) {
             return;
         }
 
-        fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
+        apiFetch(`/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -517,7 +522,7 @@ window.closeCommentsModal = function() {
 
 window.deleteComment = function(commentId) {
     if (!token) return;
-    fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
+    apiFetch(`/api/comments/${commentId}`, {
         method: 'DELETE',
         headers: { 'Authorization': 'Bearer ' + token }
     })
@@ -534,7 +539,7 @@ window.editComment = function(commentId, currentContent) {
         const content = String(newContent || '').trim();
         if (!content) return;
 
-        fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
+        apiFetch(`/api/comments/${commentId}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -551,7 +556,7 @@ window.editComment = function(commentId, currentContent) {
 }
 
 function loadComments(entityRef) {
-    fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(entityRef)}`)
+    apiFetch(`/api/comments/${encodeURIComponent(entityRef)}`)
         .then(res => {
             if (!res.ok) throw new Error('Comment load failed');
             return res.json();
@@ -639,7 +644,7 @@ window.addEventListener('touchmove', (e) => resizePanel(e.touches[0].clientY));
 window.onload = () => {
     initMap();
     updateAuthUI();
-    checkSession();
+    if (token) checkSession(); else openLogin();
     syncOfflineNotes(); // Force synchronisation au chargement de la page
 
     map.on('locationfound', onLocationFound);
@@ -769,7 +774,7 @@ window.loadGlobalRating = function(entityRef, containerId) {
     
     container.innerHTML = generateStarsHTML(0, entityRef);
     
-    fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(entityRef)}`)
+    apiFetch(`/api/ratings/${encodeURIComponent(entityRef)}`)
         .then(res => res.json())
         .then(data => {
             const rating = data.rating || 0;
@@ -819,7 +824,7 @@ window.submitGlobalRating = function(entityRef, rating) {
         return;
     }
 
-    fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(entityRef)}`, {
+    apiFetch(`/api/ratings/${encodeURIComponent(entityRef)}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -848,7 +853,7 @@ window.syncOfflineRatings = async function() {
 
     for (let item of queue) {
         try {
-            let res = await fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(item.entityRef)}`, {
+            let res = await apiFetch(`/api/ratings/${encodeURIComponent(item.entityRef)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
                 body: JSON.stringify({ rating: item.rating })

@@ -49,9 +49,12 @@ async function smokeTest() {
         if (login?.status !== 200) throw new Error('the server did not start or admin cannot log in');
         const auth = { Authorization: 'Bearer ' + (await login.json()).token };
         await expect('GET /', 200, json('/'));
-        await expect('GET /api/lines', 200, json('/api/lines'));
-        await expect('GET /api/surfaces', 200, json('/api/surfaces'));
-        await expect('GET /api/lieux', 200, json('/api/lieux'));
+        await expect('GET /api/lines', 200, json('/api/lines', { headers: auth }));
+        await expect('GET /api/surfaces', 200, json('/api/surfaces', { headers: auth }));
+        await expect('GET /api/lieux', 200, json('/api/lieux', { headers: auth }));
+        for (const url of ['/api/lines', '/api/lines/changes', '/api/surfaces', '/api/surfaces/changes', '/api/lieux', '/api/notes/x',
+            '/api/public-note/x', '/api/comments/line:1', '/api/ratings/x', '/api/users']) await expect(`GET ${url} without login`, 401, json(url));
+        await expect('GET /api/health', 200, json('/api/health'));
         await expect('GET /api/me with a token', 200, json('/api/me', { headers: auth }));
         await expect('GET /api/me with a bad token', 401, json('/api/me', { headers: { Authorization: 'Bearer nope' } }));
         await expect('POST a note', 200, json('/api/notes/check', { method: 'POST', headers: auth, body: JSON.stringify({ content: 'hello', type: 'private' }) }));
