@@ -1,6 +1,6 @@
 // The project as a table: parcels, zones, lines and places. Editable, sortable, summed, exportable to Excel.
 import { icon, placeLabel, placePin } from './icons.js';
-import { SLUG, esc, formatDate, hectares, metres, number } from './common.js';
+import { SLUG, esc, formatDate, hectares, metres, number, projectStorage } from './common.js';
 import { area, pathLength } from './geo.js';
 import * as store from './store.js';
 import * as view from './mapview.js';
@@ -112,12 +112,13 @@ export const tableOpen = () => !root.hidden;
 
 function draw() {
     dirty = false;
+    applyWidth();
     root.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
     root.querySelector('#t-filter').hidden = tab !== 'parcel';
     const columns = COLUMNS[tab](), rows = listed(tab), chosen = selected[tab], sort = sorts[tab] || { key: 'name', down: false }, all = rows.length > 0 && rows.every(r => chosen.has(r.id));
     const head = columns.map((c, i) => {
         const label = `<button data-sort="${c.key}" title="Trier">${c.label}${c.key === sort.key ? icon(sort.down ? 'down' : 'up') : ''}</button>`;
-        return `<th class="${i ? '' : 'first'} ${c.number && !c.left ? 'n' : ''}" aria-sort="${c.key !== sort.key ? 'none' : sort.down ? 'descending' : 'ascending'}">${label}</th>`;
+        return `<th class="${i ? '' : 'first'} ${c.number && !c.left ? 'n' : ''}" aria-sort="${c.key !== sort.key ? 'none' : sort.down ? 'descending' : 'ascending'}">${label}${i ? '' : SIZER}</th>`;
     }).join('');
     const body = rows.slice(0, SHOWN).map(r => `<tr data-id="${r.id}" class="${chosen.has(r.id) ? 'on' : ''}">${columns.map((c, i) => i ? `<td class="${c.number && !c.left ? 'n' : ''}">${c.cell(r)}</td>`
         : `<td class="pick"><div><input type="checkbox" data-select ${chosen.has(r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.name)}">${tab === 'parcel' ? '' : `<button class="icon-btn" data-go aria-label="Voir sur la carte" title="Voir sur la carte">${icon('place')}</button>`}</div></td><td class="first">${c.cell(r)}</td>`).join('')}</tr>`).join('');
@@ -169,6 +170,48 @@ root.addEventListener('change', e => {
     }
 });
 root.addEventListener('input', e => { if (e.target.id === 't-search') { search = e.target.value; draw(); } });
+// The first column is as wide as its longest name, until someone drags its edge. Kept on this device for each tab.
+const NARROWEST = 64, SIZER = '<span class="sizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Largeur de la colonne" title="Glisser pour changer la largeur, double-cliquer pour la largeur automatique"></span>';
+const widths = JSON.parse(projectStorage.getItem('tableWidths') || '{}');
+let sizing = null, lastPress = 0;
+function applyWidth() {
+    const grid = root.querySelector('.grid');
+    grid.classList.toggle('sized', !!widths[tab]);
+    grid.style.setProperty('--first', `${widths[tab] || 0}px`);
+}
+function setWidth(width) { // null: automatic again
+    if (width === null) delete widths[tab];
+    else widths[tab] = Math.round(Math.max(NARROWEST, Math.min(width, root.clientWidth * 0.75))); // the rest must stay reachable
+    applyWidth();
+}
+const keepWidths = () => projectStorage.setItem('tableWidths', JSON.stringify(widths));
+const firstWidth = () => root.querySelector('th.first').getBoundingClientRect().width;
+root.addEventListener('pointerdown', e => {
+    if (!e.target.matches('.sizer') || e.button) return;
+    e.preventDefault();
+    if (e.timeStamp - lastPress < 400) { lastPress = 0; setWidth(null); keepWidths(); return; }
+    lastPress = e.timeStamp;
+    sizing = { pointer: e.pointerId, from: e.clientX, width: firstWidth() };
+    root.setPointerCapture(e.pointerId); // not the edge itself: the table may be drawn again meanwhile
+});
+root.addEventListener('pointermove', e => {
+    if (sizing?.pointer !== e.pointerId || (!sizing.moved && Math.abs(e.clientX - sizing.from) < 3)) return;
+    sizing.moved = true;
+    lastPress = 0;
+    setWidth(sizing.width + e.clientX - sizing.from);
+});
+for (const end of ['pointerup', 'pointercancel']) root.addEventListener(end, e => {
+    if (sizing?.pointer !== e.pointerId) return;
+    if (sizing.moved) keepWidths();
+    sizing = null;
+});
+root.addEventListener('keydown', e => {
+    const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+    if (!step || !e.target.matches('.sizer')) return;
+    e.preventDefault();
+    setWidth(firstWidth() + step);
+    keepWidths();
+});
 root.addEventListener('keydown', e => { // Enter goes to the cell below, as in Excel
     if (e.key !== 'Enter' || !e.target.dataset.field) return;
     const inputs = [...root.querySelectorAll(`[data-field="${e.target.dataset.field}"]`)];

@@ -43,6 +43,29 @@ test('sorting: 9 before 10, empty names last, the largest first', async open => 
     assert.deepEqual(await names(page), ['Zone 9', 'Zone 10', '']);
 });
 
+test('the first column can be resized, and stays so on this device', async open => {
+    const page = await openTable(open, 'Zones'), width = async () => Math.round((await page.locator('#table-view th.first').boundingBox()).width), automatic = await width();
+    const edge = async () => { const { x, y, width: w, height } = await page.getByRole('separator').boundingBox(); return [x + w / 2, y + height / 2]; };
+    const drag = async by => { const [x, y] = await edge(); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + by / 2, y); await page.mouse.move(x + by, y); await page.mouse.up(); };
+    await drag(120);
+    assert.equal(await width(), automatic + 120);
+    assert.deepEqual(await names(page), ['Zone 9', 'Zone 10', ''], 'dragging doesn’t sort');
+    await drag(-1000);
+    assert.equal(await width(), 64, 'never too narrow to be caught again');
+    await page.locator('#t-tabs').getByText('Parcelles').click();
+    assert.equal(await page.locator('.grid.sized').count(), 0, 'each tab has its own width');
+    await drag(60);
+    await page.reload();
+    await mapReady(page);
+    await page.getByRole('button', { name: 'Tableau' }).click();
+    await page.locator('#t-tabs').getByText('Zones').click();
+    assert.equal(await width(), 64);
+    await page.getByRole('separator').press('ArrowRight');
+    assert.equal(await width(), 80);
+    await page.mouse.dblclick(...await edge());
+    assert.equal(await width(), automatic);
+});
+
 test('a cell can be edited, and Enter goes down', async open => {
     const page = await openTable(open, 'Zones'), first = page.locator('#table-view [data-field=category]').first();
     await first.fill('Forêt');

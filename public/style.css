@@ -268,6 +268,13 @@ body:not(.leaflet-dragging, .drawing-now) .leaflet-grab { cursor: pointer; }
 .grid .pick > div { display: flex; align-items: center; gap: 8px; }
 .grid .fit { display: grid; width: max-content; min-width: 60px; max-width: 240px; font-weight: 600; }
 .grid .fit::after { content: attr(data-text); grid-area: 1 / 1; height: 0; padding: 0 10px; overflow: hidden; visibility: hidden; white-space: pre; }
+/* Its edge can be dragged: see "sizer" in table.js */
+.grid .sizer { position: absolute; top: 0; bottom: 0; right: -14px; width: 28px; cursor: col-resize; touch-action: none; }
+.grid .sizer::after { content: ''; position: absolute; inset: 11px 12px; border-radius: 2px; background: #8d979d; }
+.grid .sizer:hover::after, .grid .sizer:active::after { background: var(--accent); }
+.grid.sized .first { width: min(var(--first), 75vw); min-width: min(var(--first), 75vw); max-width: min(var(--first), 75vw); }
+.grid.sized .first :is(.fit, .link) { width: 100%; min-width: 0; max-width: none; }
+.grid .first .link { overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .grid tr.on td { background: #fdf1e6; }
 .grid td .input { min-height: 34px; margin: 0; padding: 3px 8px; border-color: transparent; background: none; font-size: 15px; }
 .grid td .input:hover, .grid td .input:focus { border-color: #b9c2c7; background: var(--paper); }
@@ -314,7 +321,7 @@ body:not(.leaflet-dragging, .drawing-now) .leaflet-grab { cursor: pointer; }
     .grid .first { padding: 0 6px; }
     .grid .pick > div { gap: 0; }
     .grid .fit { max-width: 118px; }
-    .grid .first .link { max-width: 118px; overflow: hidden; text-overflow: ellipsis; }
+    .grid .first .link { max-width: 118px; }
     .people tr { display: grid; grid-template-columns: 1fr auto; }
     .people td { border: 0; }
     .people td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; padding-top: 0; border-bottom: 1px solid var(--line); }

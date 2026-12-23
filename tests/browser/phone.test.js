@@ -65,6 +65,15 @@ test('the table: the names stay on screen without covering the rest', async open
     await page.reload();
     const long = await show();
     assert.ok(long.x === 0 && long.width > short.width && long.width < 390 / 2.7, `a long name: ${JSON.stringify(long)}`);
+    // Its edge follows the finger, and the table doesn't move meanwhile
+    const edge = await page.getByRole('separator').boundingBox(), x = edge.x + edge.width / 2, y = edge.y + edge.height / 2, finger = await page.context().newCDPSession(page);
+    const touch = (type, by) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: by === undefined ? [] : [{ x: x + by, y }] });
+    await touch('touchStart', 0);
+    for (const by of [20, 50, 80]) await touch('touchMove', by);
+    await touch('touchEnd');
+    const wide = await name.boundingBox();
+    assert.ok(wide.x === 0 && Math.abs(wide.width - long.width - 80) < 2, `resized: ${JSON.stringify(wide)}`);
+    assert.equal(await page.locator('.table-scroll').evaluate(e => e.scrollLeft), 200);
 });
 
 test('drawing with a finger', async open => {
