@@ -4,11 +4,13 @@
 //   full    WebGL, everything                          (computers)
 //   light   WebGL with less detail and memory          (phones)
 //   simple  no WebGL at all, drawn by view3d-lite.js   (when WebGL is missing, crashes or is too slow)
-// It goes down one level by itself after a failure, and the user can choose one in the options.
+// It goes down one level by itself after a failure, and the user can choose one in the account menu.
 //
 // Files of the project, made by project-data.js: 3d/meta.json, terrain.bin (uint16 heights, row 0 =
 // north), satellite.jpg, vectors.json. Local frame: metres east (x), north (y) and up (z) of the centre.
+import { ask, toast } from './common.js';
 import { icon, placeIcon, PLACE_ICONS } from './icons.js';
+import { NAME, PIN, STEM, arrange, drawName, drawPin, nameLeft, signAt } from './view3d-labels.js';
 
 const LEVELS = ['full', 'light', 'simple'];
 const LEVEL_NAMES = { full: 'complète', light: 'légère', simple: 'simplifiée' };
@@ -68,16 +70,8 @@ function createView(app) {
             </div>
             <label class="field"><span>Relief × <span class="v3d-exag"></span></span>
                 <input type="range" min="1" max="3" step="0.1" data-key="exag" value="${opts.exag}"></label>
-            <label class="field">Qualité
-                <select data-quality>
-                    <option value="full">Complète (ordinateur)</option>
-                    <option value="light">Légère (téléphone)</option>
-                    <option value="simple">Simplifiée (dépannage)</option>
-                </select></label>
-            <p class="v3d-help">${phone ? 'Un doigt pour tourner, deux doigts pour zoomer et déplacer.' : 'Glissez pour tourner, molette pour zoomer, clic droit pour déplacer.'}
-                ${phone ? 'Touchez' : 'Cliquez sur'} une parcelle, un arbre ou un bâtiment pour voir ses informations.</p>
-            <p class="v3d-help v3d-credit"></p>
         </section>
+        <p class="v3d-credit"></p>
         <div class="v3d-info" hidden></div>
         <p class="v3d-note" role="status" hidden></p>`;
     document.body.appendChild(root);
@@ -116,7 +110,6 @@ function createView(app) {
         }
         if (!current()) return;
         level = wanted;
-        $('[data-quality]').value = level;
         $('.v3d-credit').textContent = world.meta.source || '';
         store.set('opening', level);
         let gpu = '';
@@ -124,7 +117,7 @@ function createView(app) {
             ground = createGround(world, opts, app, level === 'full' ? 2048 : 1024);
             ground.sketch = level !== 'simple';
             await ground.paint(true);
-            const parts = { stage, level, world, opts, app, ground, drawLabel, camera: camera || defaultCamera(), onGpu: name => { gpu = name; }, onFail: err => { if (current()) lower(err, gpu); }, onSettled: ms => { if (current()) settled(ms, gpu); } };
+            const parts = { stage, level, world, opts, app, ground, camera: camera || defaultCamera(), onGpu: name => { gpu = name; }, onFail: err => { if (current()) lower(err, gpu); }, onSettled: ms => { if (current()) settled(ms, gpu); } };
             const create = level === 'simple' ? (await import('./view3d-lite.js')).createSimple : createWebgl;
             const made = await create(parts);
             if (!current()) { made.dispose(); return; }
@@ -133,7 +126,7 @@ function createView(app) {
             engine.start();
             shownBase = baseKey(); shownDrawings = drawingsKey();
             say('');
-            if (explanation) tell(explanation + ' Vous pouvez la changer dans les options.');
+            if (explanation) tell(explanation + ' Pour en changer : menu du compte, « Qualité de la 3D ».');
         } catch (err) {
             if (!current()) return;
             if (!/import|module/i.test(err?.message)) { lower(err, gpu); return; }
@@ -214,11 +207,6 @@ function createView(app) {
         if (key === 'exag') engine.update('heights');
         else if (key === 'trees' || key === 'buildings') engine.update('objects');
         else await repaint(key !== 'userdata');
-    });
-    $('[data-quality]').addEventListener('change', e => {
-        store.set('quality', e.target.value);
-        store.set('told', null);
-        build(e.target.value);
     });
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape' || root.hidden || app.drawing || document.querySelector('dialog[open]')) return;
@@ -350,9 +338,10 @@ function createView(app) {
         if (!root.hidden) return;
         root.hidden = false;
         document.documentElement.classList.add('v3d-open');
-        if (!phone && innerWidth > 900) togglePanel(true);
+        const [wanted, why] = firstLevel();
+        if (engine && wanted !== level) dropEngine(); // another quality was chosen meanwhile
         refresh();
-        if (!engine) { build(...firstLevel()); return; }
+        if (!engine) { build(wanted, why); return; }
         engine.resize();
         engine.start();
     }
@@ -549,25 +538,6 @@ function createGround(world, opts, app, size) {
     };
 }
 
-// ---------- labels: "icon name" in a box, as a canvas ----------
-function drawLabel({ text, char, main }) {
-    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), size = 40, height = 64, pad = 14, shape = (PLACE_ICONS[char] || (main && PLACE_ICONS['📌']))?.shape;
-    const font = `600 ${size}px "Source Sans 3", system-ui, sans-serif`, ink = main ? '#fff' : '#1b211e', paper = main ? '#11507b' : '#fff';
-    ctx.font = font;
-    let short = String(text);
-    while (short.length > 4 && ctx.measureText(short).width > 560) short = short.slice(0, -2).trimEnd() + '…';
-    const iconWidth = shape || !char ? (shape ? 38 : 0) : Math.ceil(ctx.measureText(char).width), gap = iconWidth && short ? 10 : 0;
-    canvas.width = Math.ceil(pad * 2 + iconWidth + gap + ctx.measureText(short).width) + 2;
-    canvas.height = height + 2;
-    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(1, 1, canvas.width - 2, height, 9) : ctx.rect(1, 1, canvas.width - 2, height);
-    ctx.fillStyle = paper; ctx.fill(); ctx.strokeStyle = main ? '#fff' : '#59625c'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = ink; ctx.font = font; ctx.textBaseline = 'middle';
-    if (shape) { ctx.save(); ctx.translate(pad, (height - 36) / 2 + 1); ctx.scale(36 / shape[0], 36 / shape[0]); ctx.fill(new Path2D(shape[1])); ctx.restore(); }
-    else if (char) ctx.fillText(char, pad, height / 2 + 3);
-    ctx.fillText(short, pad + iconWidth + gap, height / 2 + 3);
-    return canvas;
-}
-
 // ---------- WebGL, for the full and light levels ----------
 function webglContext(light, onGpu) {
     let reason = '';
@@ -583,7 +553,7 @@ function webglContext(light, onGpu) {
     throw Object.assign(new Error(`no WebGL2 context${reason ? ': ' + reason : ''}`), { noWebgl: true });
 }
 
-async function createWebgl({ stage, level, world, opts, ground, drawLabel, camera: startCamera, onGpu, onFail, onSettled }) {
+async function createWebgl({ stage, level, world, opts, ground, camera: startCamera, onGpu, onFail, onSettled }) {
     const light = level === 'light', { canvas, gl, antialias } = webglContext(light, onGpu); // before downloading three.js
     const [THREE, { OrbitControls }] = await Promise.all([import('./vendor/three.js'), import('./vendor/OrbitControls.js')]);
     const { half, n, step, heights, groundAt } = world, disposables = [], keep = thing => { disposables.push(thing); return thing; };
@@ -702,16 +672,34 @@ async function createWebgl({ stage, level, world, opts, ground, drawLabel, camer
     // ---------- labels ----------
     const signs = new THREE.Group(), stem = keep(new THREE.LineBasicMaterial({ color: 0x1b211e })), stick = keep(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]));
     scene.add(signs);
-    const clearSigns = () => { signs.children.forEach(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); signs.clear(); };
-    function placeSigns() {
-        const scale = Math.max(3, camera.position.distanceTo(controls.target) * 0.032);
-        for (let i = 0; i < signs.children.length; i += 2) {
-            const [sprite, line] = [signs.children[i], signs.children[i + 1]], { label, ratio } = sprite.userData, g = groundAt(label.x, label.y) * opts.exag, lift = scale * (label.main ? 2.6 : 1.6);
-            sprite.position.set(label.x, g + lift + scale / 2, -label.y);
-            sprite.scale.set(scale * ratio, scale, 1);
-            line.position.set(label.x, g, -label.y);
-            line.scale.set(1, lift, 1);
+    const clearSigns = () => { signs.children.forEach(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); signs.clear(); places = []; };
+    let places = []; // see view3d-labels.js
+    function picture(canvas) {
+        const map = new THREE.CanvasTexture(canvas);
+        map.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, fog: false }));
+    }
+    const spot = new THREE.Vector3();
+    function placeSigns() { // always the same size on screen, whatever the distance
+        const w = stage.clientWidth || 1, h = stage.clientHeight || 1, perPixel = 2 * Math.tan(camera.fov * Math.PI / 360) / h;
+        camera.updateMatrixWorld();
+        for (const p of places) {
+            const g = groundAt(p.label.x, p.label.y) * opts.exag;
+            spot.set(p.label.x, g, -p.label.y).applyMatrix4(camera.matrixWorldInverse);
+            p.depth = -spot.z;
+            const pixel = p.depth * perPixel, lift = STEM * pixel;
+            p.line.position.set(p.label.x, g, -p.label.y);
+            p.line.scale.set(1, lift, 1);
+            for (const sprite of [p.pin, p.name]) sprite.position.set(p.label.x, g + lift, -p.label.y);
+            p.pin.scale.set(PIN * pixel, PIN * pixel, 1);
+            p.name.scale.set(p.width * pixel, NAME * pixel, 1);
+            spot.copy(p.pin.position).project(camera);
+            p.x = (spot.x + 1) / 2 * w;
+            p.y = (1 - spot.y) / 2 * h - PIN / 2;
+            p.seen = p.depth > 1 && Math.abs(spot.x) < 1.1 && Math.abs(spot.y) < 1.1;
         }
+        arrange(places);
+        for (const p of places) { p.pin.visible = p.line.visible = p.seen; p.name.visible = p.seen && !!p.named; if (p.width) p.name.center.set((p.x - nameLeft(p)) / p.width, 0.5 - PIN / 2 / NAME); }
     }
 
     // ---------- drawing: only when something moved ----------
@@ -742,6 +730,7 @@ async function createWebgl({ stage, level, world, opts, ground, drawLabel, camer
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        placeSigns();
         dirty = true;
     };
     const setCamera = c => {
@@ -762,15 +751,16 @@ async function createWebgl({ stage, level, world, opts, ground, drawLabel, camer
             return { x: controls.target.x, y: -controls.target.z, turn: Math.atan2(d.x, d.z), tilt: Math.asin(d.y / d.length()), distance: d.length() };
         },
         setLabels(list) {
+            const before = new Map(places.map(p => [p.label.drawing?.id, p.named]));
             clearSigns();
-            for (const label of list) {
-                const image = drawLabel(label), map = new THREE.CanvasTexture(image);
-                map.colorSpace = THREE.SRGBColorSpace;
-                const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, fog: false }));
-                sprite.renderOrder = label.main ? 11 : 10;
-                sprite.userData = { label, ratio: image.width / image.height };
-                signs.add(sprite, new THREE.Line(stick, stem));
-            }
+            places = list.map(label => {
+                const { canvas: image, width } = drawName(label), pin = picture(drawPin(label)), name = picture(image), line = new THREE.Line(stick, stem);
+                pin.center.set(0.5, 0);
+                pin.renderOrder = label.main ? 12 : 11;
+                name.renderOrder = 10;
+                signs.add(line, pin, name);
+                return { label, main: label.main, width: label.text ? width : 0, named: before.get(label.drawing?.id), pin, name, line };
+            });
             placeSigns();
             dirty = true;
         },
@@ -793,8 +783,8 @@ async function createWebgl({ stage, level, world, opts, ground, drawLabel, camer
         pick(px, py, groundOnly) {
             const ray = new THREE.Raycaster();
             ray.setFromCamera(new THREE.Vector2(px / stage.clientWidth * 2 - 1, 1 - py / stage.clientHeight * 2), camera);
-            const sprites = signs.children.filter(o => o.isSprite), sign = !groundOnly && ray.intersectObjects(sprites, false).sort((a, b) => b.object.renderOrder - a.object.renderOrder)[0];
-            if (sign) { const { label } = sign.object.userData; return { x: label.x, y: label.y, label }; }
+            const sign = !groundOnly && signAt(places, px, py);
+            if (sign) return { x: sign.label.x, y: sign.label.y, label: sign.label };
             const hit = ray.intersectObjects(groundOnly ? [terrain] : [terrain, ...(opts.buildings ? [walls, roofs] : []), ...(opts.trees ? [crowns, trunks].filter(Boolean) : [])], false)[0];
             if (!hit) return null;
             if (hit.object === crowns || hit.object === trunks) { const t = 4 * order[hit.instanceId]; return { x: T[t], y: T[t + 1], tree: { height: T[t + 2], width: T[t + 3] } }; }
@@ -824,4 +814,19 @@ async function createWebgl({ stage, level, world, opts, ground, drawLabel, camer
 export function treeColor(index, height) {
     const k = Math.min(1, Math.max(0, (height - 5) / 25));
     return [0.27 + 0.05 * Math.sin(index * 12.9898), 0.33 + 0.07 * k, 0.29 - 0.1 * k + 0.04 * Math.sin(index * 78.233)];
+}
+
+// ---------- quality, chosen from the account menu ----------
+export async function chooseQuality(storage) {
+    const now = storage.getItem('view3d:quality') || '';
+    await ask({
+        title: 'Qualité de la 3D', submit: 'Enregistrer',
+        html: [['', 'Automatique'], ['full', 'Complète, pour un ordinateur'], ['light', 'Légère, pour un téléphone'], ['simple', 'Simplifiée, si les autres ne s’ouvrent pas']]
+            .map(([value, label]) => `<label class="check"><input type="radio" name="quality" value="${value}" ${value === now ? 'checked' : ''}> ${label}</label>`).join(''),
+        onSubmit: form => {
+            storage.removeItem('view3d:told');
+            if (form.elements.quality.value) storage.setItem('view3d:quality', form.elements.quality.value); else storage.removeItem('view3d:quality');
+            toast('La 3D s’ouvrira dans cette qualité sur cet appareil.');
+        }
+    });
 }

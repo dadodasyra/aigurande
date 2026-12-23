@@ -1,11 +1,12 @@
 // The panel beside the map (a sheet at the bottom on phones) and everything it can show
-import { PLACE_ICONS, icon, placeIcon, placeLabel } from './icons.js';
+import { icon, placeIcon, placeLabel } from './icons.js';
 import { BASE, ask, esc, formatDate, hectares, metres, number, openMenu, plural, projectStorage, session, shareLink, toast } from './common.js';
 import { area, pathLength } from './geo.js';
 import { getDrawing, startDrawing } from './draw.js';
 import * as store from './store.js';
 import * as view from './mapview.js';
 import { MAX_RED, MIN_RED, scaleCss } from './slope.js';
+import { chooseOther, symbolButtons } from './symbols.js';
 
 const panel = document.getElementById('panel');
 let me = { username: '', admin: false }, current = null;
@@ -232,7 +233,8 @@ function openForm(d, id) {
     const read = () => { for (const field of panel.querySelectorAll('[name]')) draft[field.name] = field.value; };
     const done = () => { stop(); close(); };
     const stop = store.onChange(() => { if (openName() === 'form') show(); else stop(); });
-    const symbols = () => Object.keys(PLACE_ICONS).map(k => `<button type="button" data-act="symbol" data-k="${k}" aria-pressed="${k === draft.icon}">${placeIcon(k)}${esc(placeLabel(k))}</button>`).join('');
+    const symbols = () => symbolButtons(draft.icon, store.state.drawings.filter(o => o.kind === 'place').map(o => o.icon));
+    const setSymbol = char => { draft.icon = char; panel.querySelector('.symbols').innerHTML = symbols(); show(); };
     const colors = () => Object.entries(COLORS).map(([c, label]) => `<button type="button" data-act="color" data-c="${c}" style="--c:${c}" aria-label="${label}" aria-pressed="${hex(c) === hex(draft.color)}"></button>`).join('')
         + `<input type="color" data-act="otherColor" data-on="input" value="${hex(draft.color)}" aria-label="Autre couleur" title="Autre couleur">`;
     const chips = () => Object.entries(known).map(([name, color]) => `<button type="button" class="chip" data-act="category" data-k="${esc(name)}" aria-pressed="${name === draft.category}"><i class="swatch" style="--c:${esc(color)}"></i>${esc(name)}</button>`).join('');
@@ -240,14 +242,14 @@ function openForm(d, id) {
         form: true, title: id === null ? { zone: 'Nouvelle zone', line: 'Nouveau tracé', place: 'Nouveau lieu' }[d.kind] : 'Modifier', subtitle: [kind.one, measures(d)].filter(Boolean).join(' · '),
         html: `<form class="stack" data-act="save" data-on="submit">
             <label class="field">Nom <input name="name" maxlength="200" value="${esc(draft.name)}" ${d.kind === 'place' ? 'required' : ''}></label>
-            ${d.kind === 'place' ? `<div class="field">Symbole<div class="symbols">${symbols()}</div></div>
-                ${PLACE_ICONS[draft.icon] ? '' : `<p class="muted small">Symbole actuel : ${placeLabel(draft.icon)}</p>`}`
+            ${d.kind === 'place' ? `<div class="field">Symbole<div class="symbols">${symbols()}</div></div>`
             : `<div class="field">Catégorie<div class="chips">${chips()}</div><input name="category" maxlength="80" value="${esc(draft.category)}" placeholder="Ou une autre catégorie" data-act="typed" data-on="input" aria-label="Catégorie"></div>
                 <div class="field">Couleur<div class="colors">${colors()}</div></div>`}
             <label class="field">Description <textarea name="description" maxlength="5000">${esc(draft.description)}</textarea></label>
             <div class="row end"><button type="button" class="btn" data-act="cancel">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`,
         actions: {
-            symbol: button => { draft.icon = button.dataset.k; panel.querySelector('.symbols').innerHTML = symbols(); show(); },
+            symbol: button => setSymbol(button.dataset.k),
+            otherSymbol: async () => { const char = await chooseOther(draft.icon); if (char) setSymbol(char); },
             color: button => { draft.color = button.dataset.c; panel.querySelector('.colors').innerHTML = colors(); show(); },
             otherColor: input => { draft.color = input.value; show(); },
             category: button => {

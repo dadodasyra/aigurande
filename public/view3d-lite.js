@@ -5,6 +5,7 @@
 // column of `rays`, whose rows are elevation angles. Then each pixel of the screen reads the ray it is on.
 // Trees and buildings are part of the maps, so they cost nothing more.
 import { treeColor, inRing } from './view3d.js';
+import { NAME, PIN, STEM, arrange, drawName, drawPin, nameLeft, signAt } from './view3d-labels.js';
 
 const SKY = [196, 220, 240], EARTH = [122, 106, 84], BASE = -20;
 const HALF_FOV = Math.tan(25 * Math.PI / 180);
@@ -21,7 +22,7 @@ function hslToRgb(h, s, l) {
     return [f(0), f(8), f(4)];
 }
 
-export function createSimple({ stage, world, opts, app, ground, drawLabel, camera: startCamera, onFail, onSettled }) {
+export function createSimple({ stage, world, opts, app, ground, camera: startCamera, onFail, onSettled }) {
     const { half, groundAt } = world, M = 2048, cell = 2 * half / M, T = world.vectors.trees;
     const newCanvas = () => { const c = document.createElement('canvas'); stage.append(c); return c; };
     const picture = newCanvas(), overlay = newCanvas(), pctx = picture.getContext('2d', { alpha: false }), octx = overlay.getContext('2d');
@@ -259,7 +260,7 @@ export function createSimple({ stage, world, opts, app, ground, drawLabel, camer
     }
 
     // ---------- over the picture: names, and the drawing in progress ----------
-    let labels = [];
+    let places = []; // see view3d-labels.js
     function drawOverlay() {
         const ratio = Math.min(2, window.devicePixelRatio || 1), W = stage.clientWidth, H = stage.clientHeight;
         if (overlay.width !== Math.round(W * ratio) || overlay.height !== Math.round(H * ratio)) { overlay.width = Math.round(W * ratio); overlay.height = Math.round(H * ratio); }
@@ -281,20 +282,18 @@ export function createSimple({ stage, world, opts, app, ground, drawLabel, camer
                 octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = color; octx.lineWidth = 2; octx.stroke();
             });
         }
-        const height = Math.max(24, Math.min(32, H * 0.034));
-        for (const label of labels) {
-            const foot = project(label.x, label.y, groundAt(label.x, label.y) * opts.exag);
-            label.box = null;
-            if (!foot) continue;
-            label.depth = foot[2];
-            const width = height * label.image.width / label.image.height, lift = height * (label.main ? 2.6 : 1.6);
-            label.box = [foot[0] - width / 2, foot[1] - lift - height, width, height, foot];
+        for (const p of places) {
+            const foot = project(p.label.x, p.label.y, groundAt(p.label.x, p.label.y) * opts.exag);
+            p.seen = !!foot;
+            if (foot) { p.x = foot[0]; p.foot = foot[1]; p.y = foot[1] - STEM - PIN / 2; p.depth = foot[2]; }
         }
-        for (const { box, image: sign } of [...labels].sort((a, b) => !!a.main - !!b.main || b.depth - a.depth)) {
-            if (!box) continue;
-            octx.beginPath(); octx.moveTo(box[4][0], box[4][1]); octx.lineTo(box[4][0], box[1] + box[3]);
+        arrange(places);
+        const far = places.filter(p => p.seen).sort((a, b) => !!a.main - !!b.main || b.depth - a.depth);
+        for (const p of far) if (p.named) octx.drawImage(p.name, nameLeft(p), p.y - NAME / 2, p.width, NAME);
+        for (const p of far) {
+            octx.beginPath(); octx.moveTo(p.x, p.foot); octx.lineTo(p.x, p.foot - STEM);
             octx.strokeStyle = '#1b211e'; octx.lineWidth = 1.5; octx.stroke();
-            octx.drawImage(sign, box[0], box[1], box[2], box[3]);
+            octx.drawImage(p.pin, p.x - PIN / 2, p.y - PIN / 2, PIN, PIN);
         }
     }
 
@@ -370,7 +369,7 @@ export function createSimple({ stage, world, opts, app, ground, drawLabel, camer
     });
     overlay.addEventListener('wheel', e => {
         e.preventDefault();
-        cam.distance *= Math.exp(Math.max(-120, Math.min(120, e.deltaMode ? e.deltaY * 30 : e.deltaY)) * 0.0016);
+        cam.distance *= Math.exp(Math.max(-120, Math.min(120, e.deltaMode ? e.deltaY * 30 : e.deltaY)) * 0.0005);
         touch();
     }, { passive: false });
 
@@ -385,15 +384,19 @@ export function createSimple({ stage, world, opts, app, ground, drawLabel, camer
         resize: touch,
         setCamera(c) { Object.assign(cam, c); spin.turn = spin.tilt = 0; touch(); },
         getCamera: () => ({ ...cam }),
-        setLabels(list) { labels = list.map(label => ({ ...label, source: label, image: drawLabel(label) })); touch(); },
+        setLabels(list) {
+            const before = new Map(places.map(p => [p.label.drawing?.id, p.named]));
+            places = list.map(label => { const name = drawName(label); return { label, main: label.main, width: label.text ? name.width : 0, named: before.get(label.drawing?.id), pin: drawPin(label), name: name.canvas }; });
+            touch();
+        },
         update(what) {
             if (what === 'ground') { buildColors(); touch(); }
             else if (what === 'sketch') { if (eye) drawOverlay(); }
             else { clearTimeout(rebuild); rebuild = setTimeout(build, 120); } // the slider sends many changes
         },
         pick(px, py, groundOnly) {
-            const hit = !groundOnly && [...labels].sort((a, b) => !!b.main - !!a.main || a.depth - b.depth).find(({ box }) => box && px >= box[0] - 4 && px <= box[0] + box[2] + 4 && py >= box[1] - 6 && py <= box[1] + box[3] + 6);
-            if (hit) return { x: hit.x, y: hit.y, label: hit.source };
+            const sign = !groundOnly && signAt(places, px, py);
+            if (sign) return { x: sign.label.x, y: sign.label.y, label: sign.label };
             // Walk along the line of sight until it goes under the map
             const u = (px - stage.clientWidth / 2) / (stage.clientHeight / 2) * HALF_FOV, v = (stage.clientHeight / 2 - py) / (stage.clientHeight / 2) * HALF_FOV;
             const d = eye.forward.map((f, i) => f + u * eye.right[i] + v * eye.up[i]), at = t => [eye.x + d[0] * t, eye.y + d[1] * t, eye.z + d[2] * t];

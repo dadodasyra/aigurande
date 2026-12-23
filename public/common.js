@@ -142,7 +142,7 @@ export function toast(message, duration = 3500) {
 }
 
 // Resolves to true once onSubmit has succeeded, or to false when cancelled. An error thrown by onSubmit is shown inside.
-export function ask({ title, html = '', submit = 'OK', danger = false, onSubmit = () => {} }) {
+export function ask({ title, html = '', submit = 'OK', danger = false, onOpen = () => {}, onSubmit = () => {} }) {
     return new Promise(resolve => {
         const dialog = document.createElement('dialog');
         dialog.innerHTML = `<form><h2>${esc(title)}</h2>${html}<p class="error" role="alert"></p>
@@ -158,6 +158,7 @@ export function ask({ title, html = '', submit = 'OK', danger = false, onSubmit 
         form.querySelector('[data-cancel]').onclick = () => dialog.close();
         dialog.addEventListener('close', () => { dialog.remove(); resolve(done); });
         document.body.append(dialog);
+        onOpen(form);
         dialog.showModal();
         (form.querySelector('input:not([type=checkbox]):not([type=radio]), textarea') || button).focus();
     });
@@ -187,8 +188,9 @@ export function openMenu(anchor, items, heading = '') {
     menu.querySelector('button').focus({ preventScroll: true });
 }
 
-export function openAccountMenu(anchor) {
+export function openAccountMenu(anchor, items = []) {
     openMenu(anchor, [
+        ...items,
         { icon: 'key', label: 'Changer mon mot de passe', run: changePassword },
         { icon: 'logout', label: 'Se déconnecter', run: logout }
     ], `Connecté : <strong>${esc(session.username)}</strong>`);

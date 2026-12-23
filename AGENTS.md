@@ -4,7 +4,7 @@
 One mobile-first, offline-tolerant website with several maps, called projects (Aigurande, Heissenstein, and any other created from the site).
 - **Frontend**: plain HTML/CSS and ES modules in `public/`, with Leaflet and three.js. No build step, no framework, and nothing loaded from a CDN: libraries are in `public/vendor/` (see its README).
   - `/` is `home.html` + `home.js`: project list, project creation, people and access.
-  - `/<project>/` is `map.html`, started by `map.js`. `store.js` holds the data, `mapview.js` the Leaflet map, `panels.js` everything the side panel shows, `draw.js` the drawing tool, `table.js` + `xlsx.js` the table and its Excel file, `slope.js` the slope overlay, `geo.js` measures.
+  - `/<project>/` is `map.html`, started by `map.js`. `store.js` holds the data, `mapview.js` the Leaflet map, `panels.js` everything the side panel shows, `draw.js` the drawing tool, `table.js` + `xlsx.js` the table and its Excel file, `slope.js` the slope overlay, `wheel.js` the wheel zoom (not Leaflet's own), `geo.js` measures.
   - `view3d.js` (loaded on demand) has three quality levels. The lowest, `view3d-lite.js`, needs no WebGL: it is for phones that can't open the others. It steps down by itself, and tells the server log why (`[REPORT]`).
   - `common.js` is shared by both pages: session, `api()`, dialogs, dates, escaping.
 - **Backend**: `server.js` (Express routes), `db.js` (SQLite schema and helpers) and `project-data.js`, a separate process that downloads the map data of a new project.
@@ -53,7 +53,7 @@ Anything typed by a user goes through `esc()` before `innerHTML`. No inline hand
 
 ### Interface
 - In French, for people who are not technical: buttons say what they do. An icon alone is only for the obvious (close, zoom, undo), with an `aria-label`.
-- Icons are SVG shapes in `icons.js`, not emoji. The emoji stored as the symbol of a place is only a key into `PLACE_ICONS`.
+- Icons are SVG shapes in `icons.js`, not emoji. The emoji stored as the symbol of a place is a key into `PLACE_ICONS`, and any other character a user chose is shown as is. The picker (`symbols.js`) offers a short list, what the project already uses, then "Autre…": keep it short.
 - Colours, radii and the common controls are at the top of `style.css`. Reuse them.
 - Check both a phone (390 px wide, bottom sheet) and a desktop. Touch targets are about 40 px.
 - No native `alert()` or `prompt()`: use `ask()`, `toast()` and `openMenu()`.

@@ -1,7 +1,9 @@
 // Project list, project creation and access management
 import * as L from './vendor/leaflet.js';
-import { icon, placeIcon, placeLabel, PLACE_ICONS } from './icons.js';
+import { icon, placeIcon } from './icons.js';
 import { api, ask, esc, openAccountMenu, openLogin, openMenu, session, toast } from './common.js';
+import { chooseOther, symbolButtons } from './symbols.js';
+import { calmWheel } from './wheel.js';
 
 const byId = id => document.getElementById(id);
 let me = null, projects = [], people = [];
@@ -76,17 +78,18 @@ form.innerHTML = `
     <div id="p-map"></div>
     <label class="field">Rayon : <strong id="p-radius"></strong> <input name="radius" type="range" min="200" max="3000" step="50" value="500"></label>
     <label class="field">Nom du repère au centre <input name="marker" maxlength="80" placeholder="Par exemple : la grange, le camp"></label>
-    <div class="field">Symbole du repère : <strong id="p-symbol"></strong><div id="p-symbols" class="symbols"></div></div>
+    <div class="field">Symbole du repère<div id="p-symbols" class="symbols"></div></div>
     <p class="error" role="alert"></p>
     <div class="row end"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Créer le projet</button></div>`;
 
 function drawSymbols() {
-    byId('p-symbol').innerText = placeLabel(symbol);
-    byId('p-symbols').innerHTML = Object.keys(PLACE_ICONS).map(k => `<button type="button" data-symbol="${k}" aria-pressed="${k === symbol}" aria-label="${esc(placeLabel(k))}">${placeIcon(k)}</button>`).join('');
+    byId('p-symbols').innerHTML = symbolButtons(symbol);
 }
-byId('p-symbols').addEventListener('click', e => {
-    const button = e.target.closest('[data-symbol]');
-    if (button) { symbol = button.dataset.symbol; drawSymbols(); }
+byId('p-symbols').addEventListener('click', async e => {
+    const button = e.target.closest('[data-act]');
+    if (!button) return;
+    symbol = button.dataset.k || await chooseOther(symbol) || symbol;
+    drawSymbols();
 });
 function toggleForm(open) {
     form.hidden = !open;
@@ -97,6 +100,7 @@ function toggleForm(open) {
             { maxZoom: 19, attribution: '© IGN' });
         const plan = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'png');
         pickMap = L.map('p-map', { layers: [plan] }).setView([46.6, 2.4], 5);
+        calmWheel(pickMap);
         L.control.layers({ 'Plan': plan, 'Photo aérienne': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg') }, null, { collapsed: false }).addTo(pickMap);
         pickMap.on('click', e => setCentre(e.latlng.lat, e.latlng.lng));
     }

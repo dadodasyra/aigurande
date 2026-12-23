@@ -5,6 +5,7 @@ import { api, esc, projectStorage, toast } from './common.js';
 import { area, bounds, contains, labelAngle, labelPoint, samples } from './geo.js';
 import { getDrawing } from './draw.js';
 import { loadSlope } from './slope.js';
+import { calmWheel } from './wheel.js';
 
 export let map = null;
 export let slope = null;            // see slope.js, null when the project has none
@@ -20,13 +21,24 @@ export const BASES = {
     'Satellite 1': { label: 'Photo IGN', url: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg'), attribution: '© IGN', photo: true },
     'Satellite 2': { label: 'Photo Esri', url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attribution: '© Esri', photo: true }
 };
+// The same background from further away, kept under the sharp one: something is always there while the images of a new zoom level load
+const Under = L.TileLayer.extend({
+    _getTiledPixelBounds(center) { // one more image on each side
+        const { min, max } = L.TileLayer.prototype._getTiledPixelBounds.call(this, center), { x, y } = this.getTileSize();
+        return L.bounds(min.subtract([x, y]), max.add([x, y]));
+    }
+});
 let tiles = null;
 export let baseName = 'Plan OpenStreetMap';
 export function setBase(name) {
     baseName = name;
     projectStorage.setItem('selectedBaseLayer', name);
     tiles?.remove();
-    tiles = L.tileLayer(BASES[name].url, { maxZoom: 21, maxNativeZoom: 19, attribution: BASES[name].attribution }).addTo(map);
+    const { url, attribution } = BASES[name];
+    tiles = L.layerGroup([
+        ...[9, 12, 15].map(z => new Under(url, { pane: 'under', minZoom: z, maxZoom: 21, minNativeZoom: z, maxNativeZoom: z, zIndex: z })),
+        L.tileLayer(url, { maxZoom: 21, maxNativeZoom: 19, attribution, keepBuffer: 4 })
+    ]).addTo(map);
     parcels.forEach(p => p.layer.setStyle(parcelStyle(p.id)));
 }
 export function thumbnail(name) { // one tile of the project's centre
@@ -40,9 +52,10 @@ const narrow = matchMedia('(max-width: 760px)');
 export function setupMap(p) {
     project = p;
     map = L.map('map', { zoomControl: false, maxZoom: 21 }).setView([p.lat, p.lng], p.zoom);
+    calmWheel(map);
     map.attributionControl.setPrefix(false);
-    for (const [name, z] of [['slope', 350], ['selection', 420], ['drawings', 430], ['labels', 450]]) map.createPane(name).style.zIndex = z;
-    for (const name of ['slope', 'selection', 'labels']) map.getPane(name).style.pointerEvents = 'none';
+    for (const [name, z] of [['under', 150], ['slope', 350], ['selection', 420], ['drawings', 430], ['labels', 450]]) map.createPane(name).style.zIndex = z;
+    for (const name of ['under', 'slope', 'selection', 'labels']) map.getPane(name).style.pointerEvents = 'none';
     L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
     const scale = e => { // names of zones grow with the map
         const zoom = e?.zoom ?? map.getZoom();

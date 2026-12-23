@@ -23,8 +23,8 @@
 .v3d-panel input[type=range] { height: 36px; margin: 0; }
 .v3d-checks { display: grid; }
 .v3d-checks .check { min-height: 44px; }
-.v3d-help { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); }
-.v3d-credit { font-size: 13px; }
+.v3d-credit { position: absolute; right: 0; bottom: 0; max-width: 100%; margin: 0; padding: 1px 6px; font-size: 11px; color: var(--ink-2); background: rgba(255, 255, 255, .75); pointer-events: none; }
+.v3d-credit:empty { display: none; }
 
 .v3d-info-close { float: right; margin: -8px -10px 0 4px; }
 .v3d-section + .v3d-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); clear: both; }

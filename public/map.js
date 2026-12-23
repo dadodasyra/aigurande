@@ -12,7 +12,7 @@ const overlay = byId('overlay');
 let project = null;
 
 byId('account-btn').innerHTML = `${icon('user')}<span class="who">${esc(session.username)}</span>`;
-byId('account-btn').onclick = e => openAccountMenu(e.currentTarget);
+byId('account-btn').onclick = e => openAccountMenu(e.currentTarget, [{ icon: 'cube', label: 'Qualité de la 3D', run: async () => (await import('./view3d.js')).chooseQuality(projectStorage) }]);
 document.querySelector('.back').innerHTML = `${icon('back')}<span>Projets</span>`;
 
 function say(message, { wait = false, retry = false } = {}) {
