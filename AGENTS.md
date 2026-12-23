@@ -2,11 +2,20 @@
 
 ## Big Picture Architecture
 One mobile-first, offline-tolerant website with several maps, called projects (Aigurande, Heissenstein, and any other created from the site).
-- **Frontend**: Vanilla HTML/JS/CSS using Leaflet.js. There are no build steps or frontend frameworks (No React/Vue/Webpack). Two pages share `public/common.js` (session, `apiFetch`, escaping):
-  - `home.html` + `home.js` at `/`: login, project list, project creation, accounts and access.
-  - `map.html` at `/<project>/`: global state and map in `app.js`, network lines, zones and lieux-dits in `drawing.js`, parcel notes in `notes.js`, 3D view in `view3d.js` (loaded on demand).
+- **Frontend**: plain HTML/CSS and ES modules in `public/`, with Leaflet and three.js. No build step, no framework, and nothing loaded from a CDN: libraries are in `public/vendor/` (see its README).
+  - `/` is `home.html` + `home.js`: project list, project creation, people and access.
+  - `/<project>/` is `map.html`, started by `map.js`. `store.js` holds the data, `mapview.js` the Leaflet map, `panels.js` everything the side panel shows, `draw.js` the drawing tool, `table.js` + `xlsx.js` the table and its Excel file, `slope.js` the slope overlay, `geo.js` measures.
+  - `view3d.js` (loaded on demand) has three quality levels. The lowest, `view3d-lite.js`, needs no WebGL: it is for phones that can't open the others. It steps down by itself, and tells the server log why (`[REPORT]`).
+  - `common.js` is shared by both pages: session, `api()`, dialogs, dates, escaping.
 - **Backend**: `server.js` (Express routes), `db.js` (SQLite schema and helpers) and `project-data.js`, a separate process that downloads the map data of a new project.
-- **Nothing is project-specific in the code.** Name, centre, marker and violet parcels are in the database; the cadastre, slopes and 3D files are in `data/<project>/`, which is not in git.
+- **Nothing is project-specific in the code.** Name, centre, marker and project parcels are in the database; the cadastre, slopes and 3D files are in `data/<project>/`, which is not in git.
+
+## Data model
+- A project has one or more **scenarios**. Lines, zones and places are rows of `drawings` and belong to one scenario; copying a scenario copies them. What is known about parcels (project parcels, shared notes, ratings, messages) is common to all scenarios.
+- Messages and ratings point to `parcel:<id>` or `drawing:<id>`.
+- **Nothing is erased**: deleting sets `hidden` or `archived`, and editing a drawing keeps its previous version as a hidden row.
+- `projects.revision` grows with every change. Open maps poll `/state` every 4 seconds with the revision they have. Declare routes that change something with `change()` in `server.js`, which does that.
+- "Montrer à tout le monde" increments `shown_count`, and every open map then switches to `shown_scenario`.
 
 ## Projects
 - Creating a project (admin, from the home page) inserts a row and queues `project-data.js`: Etalab cadastre within the radius, IGN relief, aerial photo, BD TOPO and LiDAR trees. It takes well under a minute. Outside of IGN's coverage there are no slopes and no 3D, and the map still works.
@@ -16,8 +25,9 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 
 ## Access
 - **Nothing can be read without logging in**: pages and scripts are public, but every `/api` route and every data file needs a token. Never put project data in `public/` or `assets/`.
-- The account called `admin` sees and manages everything. The others only reach the projects listed in `project_members`.
-- Project routes live on the `project` router (`/<slug>/api/...`), where `req.project` is already checked. **Every query there must filter on `project_id`.** `npm run check` tests that two projects don't see each other's data: extend it when you add a table.
+- The first account (id 1, `admin`) sees and manages everything. The others only reach the projects listed in `project_members`. In those, everybody can add and edit; deleting is for the author, the scenario's creator or the admin.
+- Changing a password closes the sessions opened before (`users.valid_from`). Ten wrong passwords in a row block that account from that address for 15 minutes; it relies on the `X-Real-IP` header set by nginx.
+- Project routes live on the `project` router (`/<slug>/api/...`), where `req.project` is already checked. **Every query there must filter on `project_id`.** `npm run check` calls every route of `server.js` without a login, and tests that two projects don't see each other's data: extend it when you add a table.
 
 ## Deployment
 - **Pushing to `master` deploys to production** (`.github/workflows/deploy.yml`): `npm run check`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
@@ -31,28 +41,27 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 ## Core Patterns & Conventions
 
 ### Sub-path URLs
-The site is not at the root of its domain, and it doesn't know its own prefix. Call the API with `apiFetch('/api/...')`, which adds `window.BASE_PATH` and the login token (on a map page that is the project's own API). Links in the HTML must be relative. `npm run check` rejects absolute ones.
+The site is not at the root of its domain, and it doesn't know its own prefix. Call the server with `api('/...')` or `apiFetch('/...')` from `common.js`, which add the prefix and the login token (on a map page that is the project's own API). Links in the HTML must be relative. `npm run check` rejects absolute ones.
+
+### Every change goes through the queue
+Change data with the functions of `store.js` (`addDrawing`, `setNote`...), never with a direct API call. They apply it on screen at once and keep it in the browser until the server has accepted it, which is what makes the site work without network. For a new kind of change, add an entry to `OPERATIONS`. Only scenario actions need to be online.
 
 ### Browser storage
-All the projects share one origin. Use `appStorage` (keys prefixed with the site's folder and the project's slug) for anything about a project; only the session is common (`siteStorage` in `common.js`). A copy served from a folder ending in `-test` has its own storage and shows a banner.
+All the projects share one origin. Use `projectStorage` (keys prefixed with the site's folder and the project's slug) for anything about a project; only the session is common. A copy served from a folder ending in `-test` has its own storage and shows a banner.
 
 ### Escaping
-Anything typed by a user goes through `escapeHtml()` before `innerHTML`, and through `jsArg()` in an inline handler: `onclick="edit(${jsArg(name)})"`.
+Anything typed by a user goes through `esc()` before `innerHTML`. No inline handlers and no inline scripts: the Content-Security-Policy set in `server.js` blocks them. In panels, put `data-act="name"` on the element and the function in `actions`. A new external image or API host must be added to that policy.
 
-### Offline-First Resilience
-Many features (notes, line drawing) implement offline caching. When network requests fail or `navigator.onLine` is false, data is pushed to `localStorage` (e.g., `offlineLinesQueue`, `offlineNotesQueue`). It automatically syncs back to the server when the `window.addEventListener('online')` event triggers. When building new entities, remember to implement this fallback.
+### Interface
+- In French, for people who are not technical: buttons say what they do. An icon alone is only for the obvious (close, zoom, undo), with an `aria-label`.
+- Icons are SVG shapes in `icons.js`, not emoji. The emoji stored as the symbol of a place is only a key into `PLACE_ICONS`.
+- Colours, radii and the common controls are at the top of `style.css`. Reuse them.
+- Check both a phone (390 px wide, bottom sheet) and a desktop. Touch targets are about 40 px.
+- No native `alert()` or `prompt()`: use `ask()`, `toast()` and `openMenu()`.
+- Lines are drawn twice, the second time wide and invisible, so that a finger can hit them.
 
-### Global Scope for Modules
-Since there is no bundler, cross-file functions are attached directly to the global window object (e.g., `window.undoDrawPoint = function() {...}`) so they can be called from inline handlers.
-
-### Custom Modals & Event Cleanup
-Avoid using native `alert()` or `prompt()`. Use `window.customConfirm`, `window.customPrompt`, or `window.customLieuPrompt` (defined in `app.js`). These custom modal functions recreate their action buttons on the fly using `oldBtn.cloneNode(true)` to safely strip legacy event listeners before appending new callbacks.
-
-### Leaflet Hitboxes
-When rendering drawn lines, always group a visible thin polyline with an invisible thick polyline (`weight: 20, opacity: 0`, `weight: 25` for mobile) in a `L.featureGroup()`. This pattern drastically improves touchscreen tap detection for editing/deleting traces (see `drawing.js` -> `window.renderLineLocally`).
-
-### Timezones
-Always force the `Europe/Paris` timezone when parsing and displaying dates on the client side using the shared `formatTime()` function in `app.js`.
+### Dates
+The database stores UTC. Show dates with `formatDate()`, which uses the `Europe/Paris` timezone.
 
 ## Critical Developer Workflows
 - **Database Modding**: the schema is in `db.js` and runs on every start (`CREATE TABLE IF NOT EXISTS`). To alter an existing table, add an `ALTER TABLE` after it, guarded by `PRAGMA table_info`.

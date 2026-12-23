@@ -91,7 +91,7 @@ async function buildCadastre(dir, frame, radius) {
         if (features.length > before) used.push(name);
     }
     if (!features.length) throw new Error(`Pas de cadastre numérique ici (${communes.map(c => c[1]).join(', ')})`);
-    save(path.join(dir, 'cadastre.json'), JSON.stringify({ type: 'FeatureCollection', features }));
+    save(path.join(dir, 'cadastre.json'), JSON.stringify({ type: 'FeatureCollection', communes: Object.fromEntries(communes), features }));
     return `${features.length} parcelles (${used.join(', ')})`;
 }
 

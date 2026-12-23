@@ -5,16 +5,18 @@ Un site de cartes interactives pour préparer un terrain à plusieurs : parcelle
 ## Fonctionnalités
 - **Projets** : l'administrateur choisit un nom, un centre et un rayon. Le site télécharge le cadastre, le relief, la photo aérienne, les bâtiments et les arbres (données publiques Etalab et IGN, France uniquement).
 - **Accès** : rien n'est visible sans se connecter, et chacun ne voit que les projets qui lui sont ouverts.
-- Carte mobile-first (Leaflet) : OpenStreetMap, plan IGN, photos aériennes, pentes en couleur, position GPS.
-- Fiche de chaque parcelle : note commune, messages individuels, évaluation, mise en violet des parcelles du projet.
-- Tracés de réseaux, zones avec leur surface, lieux-dits, commentaires, liens de partage. Les modifications des autres apparaissent en quelques secondes.
-- Vue 3D : relief, bâtiments, arbres du LiDAR, tracés et zones.
+- Carte pensée pour le téléphone : OpenStreetMap, plan IGN, photos aériennes, pentes en couleur, position GPS.
+- Fiche de chaque parcelle : surface, pente moyenne, note commune, messages, étoiles, et « parcelle du projet » (en violet sur la carte).
+- Zones avec leur surface, tracés avec leur longueur, lieux avec un symbole, messages et liens de partage.
+- **Scénarios** : plusieurs versions d'un même plan, à copier, comparer et montrer à tout le monde en même temps. Les modifications des autres apparaissent en quelques secondes.
+- **Tableau** des parcelles, zones, tracés et lieux : tri, recherche, total, modification directe et fichier Excel.
+- Vue 3D : relief, bâtiments, arbres du LiDAR, tracés et zones, avec une version simplifiée pour les téléphones qui n'ouvrent pas la 3D habituelle.
 - **Hors ligne** : ce qui est écrit ou dessiné sans réseau est gardé sur l'appareil et envoyé au retour de la connexion.
 
 ## Architecture technique
 - **Backend** : Serveur Node.js utilisant le framework `express`.
 - **Base de données** : Fichier local `SQLite` (`database.sqlite`) généré automatiquement au premier lancement.
-- **Frontend** : Pur HTML/CSS/JS pour une légèreté maximale sur mobile, rendu dynamique avec `Leaflet`.
+- **Frontend** : Pur HTML/CSS/JS pour une légèreté maximale sur mobile, rendu dynamique avec `Leaflet` et `three.js`, sans étape de compilation.
 - **Sécurité** : Chiffrement des mots de passe avec `bcrypt` et authentification par `JSON Web Tokens (JWT)`.
 
 ## Comment déployer

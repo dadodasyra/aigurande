@@ -1,0 +1,57 @@
+/* 3D view: what isn't in style.css */
+.v3d-open, .v3d-open body { overflow: hidden; }
+#view3d { position: fixed; inset: 0; z-index: 3000; background: #c4dcf0; color: var(--ink); --edge: 10px; }
+#view3d[hidden], #view3d [hidden] { display: none; }
+.v3d-stage, .v3d-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+/* Not quite opaque: otherwise Chrome leaves black patches of it behind a panel that scrolls */
+.v3d-stage canvas { opacity: .999; }
+.v3d-stage { overflow: hidden; user-select: none; -webkit-user-select: none; }
+
+.v3d-bar { position: absolute; top: calc(var(--edge) + env(safe-area-inset-top, 0px)); left: var(--edge); right: var(--edge); display: flex; gap: 8px; pointer-events: none; }
+.v3d-tools { display: flex; gap: 8px; margin-right: auto; }
+.v3d-bar .btn { min-height: 44px; pointer-events: auto; box-shadow: var(--shadow); }
+
+.v3d-panel, .v3d-info, .v3d-message, .v3d-note { position: absolute; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.v3d-panel, .v3d-info { overflow-y: auto; overscroll-behavior: contain; width: 290px; max-height: calc(100% - 84px); padding: 12px 14px; }
+.v3d-panel { top: 64px; left: var(--edge); }
+.v3d-info { top: 64px; right: var(--edge); }
+.v3d-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px 4px 0; }
+.v3d-head h2 { margin: 0; font-size: 17px; }
+#view3d .icon-btn { width: 44px; height: 44px; }
+.v3d-panel .field { margin: 8px 0; }
+.v3d-panel select { min-height: 44px; }
+.v3d-panel input[type=range] { height: 36px; margin: 0; }
+.v3d-checks { display: grid; }
+.v3d-checks .check { min-height: 44px; }
+.v3d-help { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); }
+.v3d-credit { font-size: 13px; }
+
+.v3d-info-close { float: right; margin: -8px -10px 0 4px; }
+.v3d-section + .v3d-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); clear: both; }
+.v3d-section h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 2px; font-size: 16px; }
+.v3d-section p { margin: 0; overflow-wrap: anywhere; }
+.v3d-section .v3d-source { font-size: 13px; color: var(--ink-2); }
+.v3d-section .btn { min-height: 44px; margin-top: 8px; }
+.v3d-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); flex: none; }
+
+.v3d-message { top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(340px, calc(100% - 40px)); padding: 14px 18px; text-align: center; }
+.v3d-message .btn { display: flex; margin: 12px auto 0; min-height: 44px; }
+.v3d-note { left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: max-content; max-width: min(440px, calc(100% - 20px)); margin: 0; padding: 10px 14px; font-size: 15px; }
+
+/* While drawing, the bottom of the screen belongs to the drawing bar */
+#view3d.drawing .v3d-tools [data-do=zone] { display: none; }
+#view3d.drawing .v3d-panel { max-height: calc(100% - 150px); }
+
+@media (max-width: 760px) {
+    .v3d-bar { justify-content: space-between; }
+    .v3d-tools { position: fixed; left: var(--edge); right: var(--edge); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); justify-content: center; margin: 0; }
+    #view3d.drawing .v3d-tools, #view3d.panel-open .v3d-tools { display: none; }
+    .v3d-panel, .v3d-info, #view3d.drawing .v3d-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-width: 1px 0 0; border-radius: 10px 10px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+    #view3d.drawing .v3d-panel { bottom: 72px; max-height: 50%; }
+}
+/* A phone held sideways: little height, so the panels stay on the sides */
+@media (max-height: 480px) and (min-width: 480px) {
+    .v3d-panel, .v3d-info, #view3d.drawing .v3d-panel { top: 60px; bottom: auto; width: 290px; max-height: calc(100% - 70px); border-width: 1px; border-radius: var(--radius); }
+    .v3d-panel { right: auto; }
+    .v3d-info { left: auto; }
+}

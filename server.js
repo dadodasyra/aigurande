@@ -20,22 +20,35 @@ const DATA_FILES = ['cadastre.json', 'slope.json', 'slope.png', '3d/meta.json', 
 let db; // opened at the bottom, before the server starts listening
 
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 app.use((req, res, next) => {
-    console.log(`${new Date().toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris' })} - ${req.method} ${req.originalUrl}`);
+    if (!req.path.endsWith('/state')) console.log(`${new Date().toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris' })} - ${req.method} ${req.originalUrl}`);
+    res.set({
+        // Only our own scripts can run, and no other site can embed the pages
+        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.tile.openstreetmap.org https://data.geopf.fr https://services.arcgisonline.com; connect-src 'self' https://data.geopf.fr; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Cache-Control': 'private, no-cache' // kept by the browser, but checked with the server each time
+    });
     next();
 });
 
-// ---------- accounts ----------
-const isAdmin = user => user.username === 'admin';
+const text = (value, max) => String(value ?? '').trim().slice(0, max);
+class Refused extends Error { constructor(status, message) { super(message); this.status = status; } }
 
-function requireAuth(req, res, next) {
-    const token = (req.headers.authorization || '').split(' ')[1];
-    jwt.verify(token || '', SECRET_KEY, (err, user) => {
-        if (err) return res.status(401).json({ error: 'Unauthorized' });
-        req.user = user;
-        next();
-    });
+// ---------- accounts ----------
+const isAdmin = user => user.id === 1; // created with the database
+
+async function requireAuth(req, res, next) {
+    let claims;
+    try {
+        claims = jwt.verify((req.headers.authorization || '').split(' ')[1] || '', SECRET_KEY, { algorithms: ['HS256'] });
+    } catch { return res.status(401).json({ error: 'Connexion nécessaire' }); }
+    const user = await db.get('SELECT id, username, valid_from FROM users WHERE id = ? AND username = ?', claims.id, claims.username);
+    if (!user || claims.iat < user.valid_from) return res.status(401).json({ error: 'Connexion nécessaire' });
+    req.user = user;
+    next();
 }
 
 function requireAdmin(req, res, next) {
@@ -43,18 +56,45 @@ function requireAdmin(req, res, next) {
     next();
 }
 
-// Served both at /api and at /<project>/api, so that the map page only talks to its own address
+// Slows down password guessing: 10 failures per account and address, then a 15 minute pause
+const failures = new Map();
+setInterval(() => { const now = Date.now(); for (const [key, f] of failures) if (f.until < now) failures.delete(key); }, 60000).unref();
+const noPassword = bcrypt.hashSync('nobody', 10); // unknown accounts take as long to refuse as known ones
+
+const newToken = user => jwt.sign({ id: user.id, username: user.username }, SECRET_KEY, { expiresIn: '1y' });
+function checkPassword(password) {
+    if (String(password || '').length < 8) throw new Refused(400, 'Le mot de passe doit avoir au moins 8 caractères');
+    return bcrypt.hash(String(password), 10);
+}
+async function setPassword(userId, password) { // logs out every device of that account
+    await db.run('UPDATE users SET password = ?, valid_from = ? WHERE id = ?', await checkPassword(password), Math.floor(Date.now() / 1000), userId);
+}
+
+// Served both at /api and at /<project>/api, so that a map page only talks to its own address
 const accounts = express.Router();
 accounts.post('/login', async (req, res) => {
-    const { username, password } = req.body || {};
-    const user = await db.get('SELECT * FROM users WHERE username = ?', String(username || ''));
-    if (!user || !await bcrypt.compare(String(password || ''), user.password)) {
+    const username = text(req.body?.username, 80), key = `${username.toLowerCase()} ${req.headers['x-real-ip'] || req.ip}`;
+    if (failures.get(key)?.count >= 10) return res.status(429).json({ error: 'Trop d’essais. Réessayez dans un quart d’heure.' });
+    const user = await db.get('SELECT * FROM users WHERE username = ?', username);
+    const correct = await bcrypt.compare(String(req.body?.password || ''), user ? user.password : noPassword);
+    if (!user || !correct) {
+        failures.set(key, { count: (failures.get(key)?.count || 0) + 1, until: Date.now() + 15 * 60000 });
         return res.status(401).json({ error: 'Nom d’utilisateur ou mot de passe incorrect' });
     }
-    const token = jwt.sign({ id: user.id, username: user.username }, SECRET_KEY, { expiresIn: '1y' });
-    res.json({ token, username: user.username });
+    failures.delete(key);
+    res.json({ token: newToken(user), username: user.username });
 });
 accounts.get('/me', requireAuth, (req, res) => res.json({ username: req.user.username, admin: isAdmin(req.user) }));
+accounts.put('/me/password', requireAuth, async (req, res) => {
+    const { password } = await db.get('SELECT password FROM users WHERE id = ?', req.user.id);
+    if (!await bcrypt.compare(String(req.body?.current || ''), password)) throw new Refused(403, 'Le mot de passe actuel est incorrect');
+    await setPassword(req.user.id, req.body.password);
+    res.json({ token: newToken(req.user) });
+});
+accounts.post('/report', requireAuth, (req, res) => { // what went wrong on a device we can't look at
+    console.error(`[REPORT] ${req.user.username} ${text(req.body?.kind, 20)}: ${text(req.body?.detail, 600).replace(/\s+/g, ' ')} (${text(req.headers['user-agent'], 200)})`);
+    res.json({ success: true });
+});
 
 // ---------- site: project list, project creation, accounts ----------
 const site = express.Router();
@@ -69,10 +109,10 @@ site.use(requireAuth);
 const canSee = '(? OR id IN (SELECT project_id FROM project_members WHERE user_id = ?))';
 site.get('/projects', async (req, res) => {
     const rows = await db.all(`SELECT * FROM projects WHERE archived = 0 AND ${canSee} ORDER BY name COLLATE NOCASE`, isAdmin(req.user), req.user.id);
-    res.json(rows.map(p => ({ slug: p.slug, name: p.name, marker: p.marker, icon: p.icon, lat: p.lat, lng: p.lng, radius: p.radius, status: p.status, statusDetail: p.status_detail })));
+    res.json(rows.map(p => ({ slug: p.slug, name: p.name, icon: p.icon, lat: p.lat, lng: p.lng, radius: p.radius, status: p.status, statusDetail: p.status_detail })));
 });
 
-const RESERVED = new Set(['api', 'assets', 'data']);
+const RESERVED = new Set(['api', 'assets', 'data', 'vendor']);
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 async function newSlug(name) {
     const base = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'projet';
@@ -83,22 +123,22 @@ async function newSlug(name) {
 }
 
 site.post('/projects', requireAdmin, async (req, res) => {
-    const text = (v, max) => String(v || '').trim().slice(0, max);
     const name = text(req.body?.name, 80), lat = Number(req.body?.lat), lng = Number(req.body?.lng), radius = Math.round(Number(req.body?.radius));
-    if (!name) return res.status(400).json({ error: 'Le nom est obligatoire' });
-    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return res.status(400).json({ error: 'Choisissez le centre sur la carte' });
-    if (!(radius >= 100 && radius <= 3000)) return res.status(400).json({ error: 'Le rayon doit être entre 100 et 3000 m' });
+    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Refused(400, 'Choisissez le centre sur la carte');
+    if (!(radius >= 100 && radius <= 3000)) throw new Refused(400, 'Le rayon doit être entre 100 et 3000 m');
     const slug = await newSlug(name);
     const { id } = await db.run('INSERT INTO projects (slug, name, marker, icon, lat, lng, radius) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        slug, name, text(req.body.marker, 80) || name, text(req.body.icon, 8) || '📍', lat, lng, radius);
+        slug, name, text(req.body.marker, 80) || name, text(req.body.icon, 16) || '📌', lat, lng, radius);
     await db.run('INSERT INTO project_members (project_id, user_id) VALUES (?, ?)', id, req.user.id);
+    await db.run('INSERT INTO scenarios (project_id, name, user_id) VALUES (?, ?, ?)', id, 'Plan de base', req.user.id);
     queueBuild(id);
     res.status(201).json({ slug });
 });
 
 site.post('/projects/:slug/build', requireAdmin, async (req, res) => { // retry after an error
     const { changes } = await db.run(`UPDATE projects SET status = 'building', status_detail = '' WHERE slug = ? AND status = 'error'`, req.params.slug);
-    if (!changes) return res.status(409).json({ error: 'Rien à relancer pour ce projet' });
+    if (!changes) throw new Refused(409, 'Rien à relancer pour ce projet');
     queueBuild((await db.get('SELECT id FROM projects WHERE slug = ?', req.params.slug)).id);
     res.json({ success: true });
 });
@@ -111,7 +151,7 @@ site.delete('/projects/:slug', requireAdmin, async (req, res) => { // hidden, no
 site.get('/users', requireAdmin, async (req, res) => {
     const users = await db.all('SELECT id, username FROM users ORDER BY id');
     const members = await db.all('SELECT user_id, slug FROM project_members JOIN projects ON projects.id = project_id');
-    res.json(users.map(u => ({ ...u, projects: members.filter(m => m.user_id === u.id).map(m => m.slug) })));
+    res.json(users.map(u => ({ ...u, admin: isAdmin(u), projects: members.filter(m => m.user_id === u.id).map(m => m.slug) })));
 });
 
 async function setMemberships(userId, slugs) {
@@ -122,153 +162,203 @@ async function setMemberships(userId, slugs) {
 }
 
 site.post('/users', requireAdmin, async (req, res) => {
-    const username = String(req.body?.username || '').trim(), password = String(req.body?.password || '');
-    if (!username || password.length < 8) return res.status(400).json({ error: 'Il faut un nom et un mot de passe d’au moins 8 caractères' });
-    if (await db.get('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE', username)) return res.status(409).json({ error: 'Ce nom existe déjà' });
-    const { id } = await db.run('INSERT INTO users (username, password) VALUES (?, ?)', username, await bcrypt.hash(password, 10));
+    const username = text(req.body?.username, 80);
+    if (!username) throw new Refused(400, 'Le nom est obligatoire');
+    const password = await checkPassword(req.body.password);
+    if (await db.get('SELECT 1 FROM users WHERE username = ?', username)) throw new Refused(409, 'Ce nom existe déjà');
+    const { id } = await db.run('INSERT INTO users (username, password) VALUES (?, ?)', username, password);
     await setMemberships(id, req.body.projects);
     res.status(201).json({ id, username });
 });
-
-site.put('/users/:id/projects', requireAdmin, async (req, res) => {
-    if (!await db.get('SELECT 1 FROM users WHERE id = ?', req.params.id)) return res.status(404).json({ error: 'Compte introuvable' });
-    await setMemberships(req.params.id, req.body?.projects);
+site.param('userId', async (req, res, next, id) => {
+    if (await db.get('SELECT 1 FROM users WHERE id = ?', id)) next();
+    else res.status(404).json({ error: 'Compte introuvable' });
+});
+site.put('/users/:userId/projects', requireAdmin, async (req, res) => {
+    await setMemberships(req.params.userId, req.body?.projects);
+    res.json({ success: true });
+});
+site.put('/users/:userId/password', requireAdmin, async (req, res) => {
+    await setPassword(req.params.userId, req.body?.password);
     res.json({ success: true });
 });
 
 // ---------- one project: /<slug>/api ----------
 // req.project is always set here, and every query must filter on it.
+// Any member can add and edit; deleting someone else's work is for its author, the scenario's creator or the admin.
 const project = express.Router();
 
-const layersOf = slug => {
-    const has = f => fs.existsSync(path.join(DATA, slug, f));
-    return { cadastre: has('cadastre.json'), slope: has('slope.json'), terrain: has('3d/meta.json') };
-};
-project.get('/project', async (req, res) => {
-    const p = req.project;
-    const highlighted = await db.all('SELECT parcel_id FROM highlighted_parcels WHERE project_id = ?', p.id);
+project.get('/project', (req, res) => {
+    const p = req.project, has = file => fs.existsSync(path.join(DATA, p.slug, file));
     res.json({
         slug: p.slug, name: p.name, marker: p.marker, icon: p.icon, lat: p.lat, lng: p.lng, zoom: p.zoom,
-        status: p.status, statusDetail: p.status_detail, layers: layersOf(p.slug),
-        highlighted: highlighted.map(h => h.parcel_id), canManage: isAdmin(req.user)
+        status: p.status, statusDetail: p.status_detail,
+        layers: { cadastre: has('cadastre.json'), slope: has('slope.json'), terrain: has('3d/meta.json') }
     });
 });
 
 project.get('/data/*file', (req, res) => {
     const file = req.params.file.join('/');
     if (!DATA_FILES.includes(file)) return res.status(404).json({ error: 'Not found' });
-    res.sendFile(file, { root: path.join(DATA, req.project.slug) }, err => { if (err && !res.headersSent) res.status(404).json({ error: 'Not found' }); });
+    res.sendFile(file, { root: path.join(DATA, req.project.slug), cacheControl: false }, err => { if (err && !res.headersSent) res.status(404).json({ error: 'Not found' }); });
 });
 
-project.put('/highlights/:parcelId', requireAdmin, async (req, res) => {
-    if (req.body?.on) await db.run('INSERT OR IGNORE INTO highlighted_parcels (project_id, parcel_id) VALUES (?, ?)', req.project.id, req.params.parcelId);
-    else await db.run('DELETE FROM highlighted_parcels WHERE project_id = ? AND parcel_id = ?', req.project.id, req.params.parcelId);
-    res.json({ success: true });
+const scenarioOf = async (req, id) => await db.get('SELECT * FROM scenarios WHERE id = ? AND project_id = ? AND archived = 0', id, req.project.id);
+// The one asked for, else the one shown to everyone, else the oldest: something drawn offline always finds a place
+const scenarioOr = async (req, id) => await scenarioOf(req, id) || await scenarioOf(req, req.project.shown_scenario)
+    || await db.get('SELECT * FROM scenarios WHERE project_id = ? AND archived = 0 ORDER BY id LIMIT 1', req.project.id);
+
+// Everything that an open map shows. The page asks every few seconds with the revision it has,
+// and the answer is almost empty as long as nobody changed anything.
+project.get('/state', async (req, res) => {
+    const p = req.project, scenario = await scenarioOr(req, Number(req.query.scenario) || 0);
+    if (Number(req.query.revision) === p.revision && Number(req.query.scenario) === scenario.id) return res.json({ revision: p.revision });
+    const own = (table, columns, where = '') => db.all(`SELECT ${columns}, u.username AS author FROM ${table} t LEFT JOIN users u ON u.id = t.user_id WHERE t.project_id = ? ${where}`, p.id);
+    const [scenarios, drawings, notes, messages, ratings, highlighted] = await Promise.all([
+        db.all(`SELECT s.id, s.name, s.created_at, u.username AS author, (SELECT COUNT(*) FROM drawings d WHERE d.scenario_id = s.id AND d.hidden = 0) AS size
+            FROM scenarios s LEFT JOIN users u ON u.id = s.user_id WHERE s.project_id = ? AND s.archived = 0 ORDER BY s.id`, p.id),
+        own('drawings', 't.id, t.kind, t.name, t.category, t.color, t.icon, t.description, t.points, t.old_ref, t.created_at', `AND t.hidden = 0 AND t.scenario_id = ${scenario.id} ORDER BY t.id`),
+        own('parcel_notes', 't.parcel_id, t.content, t.updated_at'),
+        own('messages', 't.id, t.ref, t.content, t.created_at', 'AND t.hidden = 0 ORDER BY t.id'),
+        db.all('SELECT ref, rating FROM ratings WHERE project_id = ?', p.id),
+        db.all('SELECT parcel_id FROM highlighted_parcels WHERE project_id = ?', p.id)
+    ]);
+    const inScenario = new Set(drawings.map(d => 'drawing:' + d.id)), visible = r => !r.ref.startsWith('drawing:') || inScenario.has(r.ref);
+    res.json({
+        revision: p.revision, scenario: scenario.id, scenarios,
+        shown: { scenario: p.shown_scenario, by: p.shown_by, count: p.shown_count },
+        drawings: drawings.map(({ old_ref, ...d }) => ({ ...d, points: JSON.parse(d.points), oldRef: old_ref || undefined })),
+        notes: Object.fromEntries(notes.map(n => [n.parcel_id, { content: n.content, author: n.author, updated_at: n.updated_at }])),
+        messages: messages.filter(visible), ratings: Object.fromEntries(ratings.filter(visible).map(r => [r.ref, r.rating])),
+        highlighted: highlighted.map(h => h.parcel_id)
+    });
 });
 
-// Notes on parcels: one shared note, and signed messages that only their author can change
-project.get('/notes/:parcelId', async (req, res) => {
-    res.json(await db.all(`SELECT notes.*, users.username FROM notes LEFT JOIN users ON users.id = notes.user_id
-        WHERE project_id = ? AND parcel_id = ? AND type = 'private' ORDER BY notes.created_at DESC`, req.project.id, req.params.parcelId));
-});
-project.post('/notes/:parcelId', async (req, res) => {
-    const { id } = await db.run('INSERT INTO notes (project_id, parcel_id, content, type, user_id) VALUES (?, ?, ?, ?, ?)',
-        req.project.id, req.params.parcelId, req.body.content, req.body.type || 'private', req.user.id);
-    res.json({ id, success: true, user_id: req.user.id });
-});
-project.put('/notes/:id', async (req, res) => {
-    const { changes } = await db.run('UPDATE notes SET content = ? WHERE id = ? AND user_id = ? AND project_id = ?', req.body.content, req.params.id, req.user.id, req.project.id);
-    res.json({ success: changes > 0 });
-});
-project.delete('/notes/:id', async (req, res) => {
-    const { changes } = await db.run('DELETE FROM notes WHERE id = ? AND user_id = ? AND project_id = ?', req.params.id, req.user.id, req.project.id);
-    res.json({ success: changes > 0 });
-});
-project.get('/public-note/:parcelId', async (req, res) => {
-    const note = await db.get(`SELECT public_notes.*, users.username FROM public_notes LEFT JOIN users ON users.id = public_notes.user_id
-        WHERE project_id = ? AND parcel_id = ?`, req.project.id, req.params.parcelId);
-    res.json(note || { content: '' });
-});
-project.post('/public-note/:parcelId', async (req, res) => {
-    await db.run('REPLACE INTO public_notes (project_id, parcel_id, content, user_id) VALUES (?, ?, ?, ?)', req.project.id, req.params.parcelId, req.body.content, req.user.id);
-    res.json({ success: true });
-});
-
-// Lines, zones and places work the same way. Deleting only hides the row.
-const mine = user => isAdmin(user) ? '' : ` AND user_id = ${Number(user.id)}`;
-function drawings(route, { table, fields, editable = [], category, events }) {
-    const value = (body, f) => f === 'coordinates' ? JSON.stringify(body[f]) : f === 'icon' ? body[f] || '📌' : body[f];
-
-    project.get(`/${route}`, async (req, res) => {
-        res.json(await db.all(`SELECT ${table}.*, users.username FROM ${table} LEFT JOIN users ON users.id = ${table}.user_id
-            WHERE project_id = ? AND is_hidden = 0`, req.project.id));
-    });
-    project.post(`/${route}`, async (req, res) => {
-        const { id } = await db.run(`INSERT INTO ${table} (project_id, user_id, ${fields.join(', ')}) VALUES (?, ?${', ?'.repeat(fields.length)})`,
-            req.project.id, req.user.id, ...fields.map(f => value(req.body, f)));
-        res.json({ id });
-    });
-    if (editable.length) project.put(`/${route}/:id`, async (req, res) => {
-        const { changes } = await db.run(`UPDATE ${table} SET ${editable.map(f => f + ' = ?').join(', ')} WHERE id = ? AND user_id = ? AND project_id = ?`,
-            ...editable.map(f => value(req.body, f)), req.params.id, req.user.id, req.project.id);
-        res.json({ success: changes > 0 });
-    });
-    project.delete(`/${route}/:id`, async (req, res) => {
-        const { changes } = await db.run(`UPDATE ${table} SET is_hidden = 1 WHERE id = ? AND project_id = ?${mine(req.user)}`, req.params.id, req.project.id);
-        res.json({ success: changes > 0 });
-    });
-    if (category) project.delete(`/${route}/category/:category`, async (req, res) => { // only one's own, even for the admin
-        const { changes } = await db.run(`UPDATE ${table} SET is_hidden = 1 WHERE ${category} = ? AND user_id = ? AND project_id = ? AND is_hidden = 0`,
-            req.params.category, req.user.id, req.project.id);
-        res.json({ success: true, deleted: changes });
-    });
-    if (events) project.get(`/${route}/changes`, async (req, res) => { // what happened after event <since>
-        const rows = await db.all(`SELECT ${table}.*, users.username, e.id AS event_id FROM ${events}_events e
-            JOIN ${table} ON ${table}.id = e.${events}_id LEFT JOIN users ON users.id = ${table}.user_id
-            WHERE e.id > ? AND project_id = ? ORDER BY e.id LIMIT ?`,
-            parseInt(req.query.since, 10) || 0, req.project.id, Math.min(parseInt(req.query.limit, 10) || 100, 500));
-        res.json({
-            changes: rows.map(({ event_id, ...row }) => row.is_hidden
-                ? { eventId: event_id, type: 'delete', [events + 'Id']: row.id }
-                : { eventId: event_id, type: 'upsert', [events + 'Id']: row.id, [events]: row })
-        });
+// Routes that change something: the revision grows before the answer is sent
+function change(method, route, handler) {
+    project[method](route, async (req, res) => {
+        const result = await handler(req);
+        await db.run('UPDATE projects SET revision = revision + 1 WHERE id = ?', req.project.id);
+        res.json(result || { success: true });
     });
 }
-drawings('lines', { table: 'lines', fields: ['color', 'type', 'coordinates', 'distance'], category: 'type', events: 'line' });
-drawings('surfaces', { table: 'surfaces', fields: ['name', 'category', 'color', 'coordinates'], editable: ['name', 'category', 'color', 'coordinates'], category: 'category', events: 'surface' });
-drawings('lieux', { table: 'lieux_dits', fields: ['title', 'description', 'icon', 'lat', 'lng'], editable: ['title', 'description', 'icon'] });
 
-// Comments and ratings point at a drawing or a parcel by reference, e.g. surface:12
-const COMMENT_REF = /^(line|lieu|surface):\d+$/;
-project.get('/comments/:ref', async (req, res) => {
-    if (!COMMENT_REF.test(req.params.ref)) return res.status(400).json({ error: 'Invalid entity reference' });
-    res.json(await db.all(`SELECT entity_comments.*, users.username FROM entity_comments LEFT JOIN users ON users.id = entity_comments.user_id
-        WHERE project_id = ? AND entity_ref = ? AND is_hidden = 0 ORDER BY entity_comments.created_at`, req.project.id, req.params.ref));
+change('put', '/parcels/:parcel/highlight', req => req.body?.on
+    ? db.run('INSERT OR IGNORE INTO highlighted_parcels (project_id, parcel_id) VALUES (?, ?)', req.project.id, req.params.parcel).then(() => null)
+    : db.run('DELETE FROM highlighted_parcels WHERE project_id = ? AND parcel_id = ?', req.project.id, req.params.parcel).then(() => null));
+change('put', '/parcels/:parcel/note', async req => {
+    const content = text(req.body?.content, 10000);
+    if (content) await db.run('REPLACE INTO parcel_notes (project_id, parcel_id, content, user_id) VALUES (?, ?, ?, ?)', req.project.id, req.params.parcel, content, req.user.id);
+    else await db.run('DELETE FROM parcel_notes WHERE project_id = ? AND parcel_id = ?', req.project.id, req.params.parcel);
 });
-project.post('/comments/:ref', async (req, res) => {
-    const content = String(req.body.content || '').trim();
-    if (!COMMENT_REF.test(req.params.ref) || !content) return res.status(400).json({ error: 'Invalid comment' });
-    const { id } = await db.run('INSERT INTO entity_comments (project_id, entity_ref, content, user_id) VALUES (?, ?, ?, ?)', req.project.id, req.params.ref, content, req.user.id);
-    res.json({ id, success: true });
+
+// A phone that lost the network doesn't know if its last request arrived, and sends it again
+const alreadySaved = (table, req) => req.body?.key
+    ? db.get(`SELECT id FROM ${table} WHERE project_id = ? AND user_id = ? AND client_key = ?`, req.project.id, req.user.id, String(req.body.key)) : null;
+const keyOf = req => req.body.key ? text(req.body.key, 40) : null;
+
+// Messages and ratings, on a parcel or on a drawing of this project
+async function checkRef(req) {
+    const [, kind, id] = /^(parcel|drawing):(\w+)$/.exec(req.params.ref) || [];
+    if (!kind || (kind === 'drawing' && !await db.get('SELECT 1 FROM drawings WHERE id = ? AND project_id = ?', id, req.project.id))) throw new Refused(404, 'Cet élément n’existe plus');
+    return req.params.ref;
+}
+change('post', '/messages/:ref', async req => {
+    const ref = await checkRef(req), content = text(req.body?.content, 10000);
+    if (!content) throw new Refused(400, 'Le message est vide');
+    const { id } = await alreadySaved('messages', req)
+        || await db.run('INSERT INTO messages (project_id, ref, content, user_id, client_key) VALUES (?, ?, ?, ?, ?)', req.project.id, ref, content, req.user.id, keyOf(req));
+    return { id };
 });
-project.put('/comments/:id', async (req, res) => {
-    const content = String(req.body.content || '').trim();
-    if (!content) return res.status(400).json({ error: 'Empty content' });
-    const { changes } = await db.run(`UPDATE entity_comments SET content = ? WHERE id = ? AND project_id = ? AND is_hidden = 0${mine(req.user)}`, content, req.params.id, req.project.id);
-    res.json({ success: changes > 0 });
+change('put', '/messages/:id', async req => {
+    const content = text(req.body?.content, 10000);
+    if (!content) throw new Refused(400, 'Le message est vide');
+    const { changes } = await db.run('UPDATE messages SET content = ? WHERE id = ? AND project_id = ? AND user_id = ?', content, req.params.id, req.project.id, req.user.id);
+    if (!changes) throw new Refused(403, 'Seul son auteur peut modifier ce message');
 });
-project.delete('/comments/:id', async (req, res) => {
-    const { changes } = await db.run(`UPDATE entity_comments SET is_hidden = 1 WHERE id = ? AND project_id = ?${mine(req.user)}`, req.params.id, req.project.id);
-    res.json({ success: changes > 0 });
+change('delete', '/messages/:id', async req => {
+    const { changes } = await db.run('UPDATE messages SET hidden = 1 WHERE id = ? AND project_id = ? AND (? OR user_id = ?)', req.params.id, req.project.id, isAdmin(req.user), req.user.id);
+    if (!changes) throw new Refused(403, 'Seul son auteur peut supprimer ce message');
 });
-project.get('/ratings/:ref', async (req, res) => {
-    res.json(await db.get('SELECT rating FROM global_ratings WHERE project_id = ? AND entity_ref = ?', req.project.id, req.params.ref) || { rating: 0 });
+change('put', '/ratings/:ref', async req => {
+    const ref = await checkRef(req), rating = Math.round(Number(req.body?.rating));
+    if (rating === 0) await db.run('DELETE FROM ratings WHERE project_id = ? AND ref = ?', req.project.id, ref);
+    else if (rating >= 1 && rating <= 5) await db.run('REPLACE INTO ratings (project_id, ref, rating, user_id) VALUES (?, ?, ?, ?)', req.project.id, ref, rating, req.user.id);
+    else throw new Refused(400, 'La note va de 1 à 5');
 });
-project.post('/ratings/:ref', async (req, res) => {
-    const rating = parseInt(req.body.rating, 10);
-    if (!(rating >= 1 && rating <= 5)) return res.status(400).json({ error: 'Invalid rating. Must be 1 to 5.' });
-    await db.run('REPLACE INTO global_ratings (project_id, entity_ref, rating, user_id) VALUES (?, ?, ?, ?)', req.project.id, req.params.ref, rating, req.user.id);
-    res.json({ success: true, rating });
+
+// Drawings: lines, zones and places
+const COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
+const FIELDS = { name: v => text(v, 200), category: v => text(v, 80), color: v => COLOR.test(v ?? '') ? v : '', icon: v => text(v, 16), description: v => text(v, 5000) };
+const MIN_POINTS = { place: 1, line: 2, zone: 3 };
+function checkPoints(kind, points) {
+    const valid = Array.isArray(points) && points.length >= MIN_POINTS[kind] && points.length <= 5000
+        && points.every(p => Array.isArray(p) && p.length === 2 && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+    if (!valid) throw new Refused(400, 'Il manque des points');
+    return JSON.stringify(points.map(p => p.map(Number)));
+}
+change('post', '/drawings', async req => {
+    const { kind, points, scenario } = req.body || {};
+    if (!MIN_POINTS[kind]) throw new Refused(400, 'Élément inconnu');
+    const shape = checkPoints(kind, points), fields = Object.keys(FIELDS);
+    const { id } = await alreadySaved('drawings', req)
+        || await db.run(`INSERT INTO drawings (project_id, scenario_id, kind, points, user_id, client_key, ${fields.join(', ')}) VALUES (?, ?, ?, ?, ?, ?${', ?'.repeat(fields.length)})`,
+            req.project.id, (await scenarioOr(req, Number(scenario) || 0)).id, kind, shape, req.user.id, keyOf(req), ...fields.map(f => FIELDS[f](req.body[f])));
+    return { id };
+});
+change('put', '/drawings/:id', async req => {
+    const drawing = await db.get('SELECT * FROM drawings WHERE id = ? AND project_id = ? AND hidden = 0', req.params.id, req.project.id);
+    if (!drawing) throw new Refused(404, 'Cet élément a été supprimé entre-temps');
+    const sent = Object.keys(FIELDS).filter(f => req.body?.[f] !== undefined);
+    const points = req.body?.points === undefined ? drawing.points : checkPoints(drawing.kind, req.body.points);
+    // The previous version stays in the database, hidden
+    const columns = 'project_id, scenario_id, kind, name, category, color, icon, description, points, user_id, created_at';
+    await db.run(`INSERT INTO drawings (${columns}, hidden, copied_from) SELECT ${columns}, 1, id FROM drawings WHERE id = ?`, drawing.id);
+    await db.run(`UPDATE drawings SET points = ?${sent.map(f => `, ${f} = ?`).join('')} WHERE id = ?`, points, ...sent.map(f => FIELDS[f](req.body[f])), drawing.id);
+});
+change('delete', '/drawings/:id', async req => {
+    const { changes } = await db.run(`UPDATE drawings SET hidden = 1 WHERE id = ? AND project_id = ?
+        AND (? OR user_id = ? OR scenario_id IN (SELECT id FROM scenarios WHERE user_id = ?))`, req.params.id, req.project.id, isAdmin(req.user), req.user.id, req.user.id);
+    if (!changes) throw new Refused(403, 'Seul son auteur ou l’administrateur peut supprimer cet élément');
+});
+
+// Scenarios
+change('post', '/scenarios', async req => {
+    const name = text(req.body?.name, 80), from = req.body?.from ? await scenarioOf(req, req.body.from) : null;
+    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+    if (req.body?.from && !from) throw new Refused(404, 'Le scénario à copier n’existe plus');
+    const { id } = await db.run('INSERT INTO scenarios (project_id, name, user_id) VALUES (?, ?, ?)', req.project.id, name, req.user.id);
+    // Only numbers read from the database are inserted in this text
+    if (from) await db.exec(`BEGIN;
+        INSERT INTO drawings (project_id, scenario_id, kind, name, category, color, icon, description, points, user_id, created_at, copied_from)
+            SELECT project_id, ${id}, kind, name, category, color, icon, description, points, user_id, created_at, id FROM drawings WHERE scenario_id = ${from.id} AND hidden = 0 ORDER BY id;
+        INSERT INTO messages (project_id, ref, content, user_id, created_at)
+            SELECT m.project_id, 'drawing:' || d.id, m.content, m.user_id, m.created_at FROM drawings d JOIN messages m ON m.ref = 'drawing:' || d.copied_from AND m.project_id = d.project_id
+            WHERE d.scenario_id = ${id} AND m.hidden = 0 ORDER BY m.id;
+        INSERT INTO ratings (project_id, ref, rating, user_id, updated_at)
+            SELECT r.project_id, 'drawing:' || d.id, r.rating, r.user_id, r.updated_at FROM drawings d JOIN ratings r ON r.ref = 'drawing:' || d.copied_from AND r.project_id = d.project_id
+            WHERE d.scenario_id = ${id};
+        COMMIT;`);
+    return { id };
+});
+const theScenario = async req => {
+    const scenario = await scenarioOf(req, req.params.id);
+    if (!scenario) throw new Refused(404, 'Ce scénario n’existe plus');
+    return scenario;
+};
+change('put', '/scenarios/:id', async req => {
+    const { id } = await theScenario(req), name = text(req.body?.name, 80);
+    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+    await db.run('UPDATE scenarios SET name = ? WHERE id = ?', name, id);
+});
+change('post', '/scenarios/:id/show', async req => { // every open map switches to it
+    await db.run('UPDATE projects SET shown_scenario = ?, shown_by = ?, shown_count = shown_count + 1 WHERE id = ?', (await theScenario(req)).id, req.user.username, req.project.id);
+});
+change('delete', '/scenarios/:id', async req => {
+    const scenario = await theScenario(req);
+    if (!isAdmin(req.user) && scenario.user_id !== req.user.id) throw new Refused(403, 'Seul son créateur ou l’administrateur peut supprimer ce scénario');
+    if ((await db.get('SELECT COUNT(*) AS n FROM scenarios WHERE project_id = ? AND archived = 0', req.project.id)).n < 2) throw new Refused(409, 'C’est le seul scénario du projet');
+    await db.run('UPDATE scenarios SET archived = 1 WHERE id = ?', scenario.id);
 });
 
 // ---------- downloading the map data of new projects, one at a time ----------
@@ -299,11 +389,12 @@ async function build(id) {
 }
 
 // ---------- addresses ----------
+const files = { index: false, cacheControl: false }; // keep the header set above
 app.use('/api', site);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-app.use('/assets', express.static(path.join(__dirname, 'assets')));
-app.get('/', (req, res) => res.sendFile(path.join(PUBLIC, 'home.html')));
-app.use(express.static(PUBLIC, { index: false }));
+app.use('/assets', express.static(path.join(__dirname, 'assets'), files));
+app.get('/', (req, res) => res.sendFile(path.join(PUBLIC, 'home.html'), { cacheControl: false }));
+app.use(express.static(PUBLIC, files));
 
 app.use('/:slug', (req, res, next) => {
     req.slug = req.params.slug;
@@ -314,7 +405,7 @@ app.get('/:slug', (req, res) => {
     const [page, query] = req.originalUrl.split('?');
     // relative, because the reverse proxy adds a prefix that the app doesn't know
     if (!page.endsWith('/')) return res.redirect(`${req.slug}/${query ? '?' + query : ''}`);
-    res.sendFile(path.join(PUBLIC, 'map.html'));
+    res.sendFile(path.join(PUBLIC, 'map.html'), { cacheControl: false });
 });
 app.use('/:slug/api', accounts, requireAuth, async (req, res, next) => {
     req.project = await db.get(`SELECT * FROM projects WHERE slug = ? AND archived = 0 AND ${canSee}`, req.slug, isAdmin(req.user), req.user.id);
@@ -322,17 +413,17 @@ app.use('/:slug/api', accounts, requireAuth, async (req, res, next) => {
     next();
 }, project);
 app.use('/:slug/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-app.use('/:slug/assets', express.static(path.join(__dirname, 'assets')));
-app.use('/:slug', express.static(PUBLIC, { index: false }));
+app.use('/:slug/assets', express.static(path.join(__dirname, 'assets'), files));
+app.use('/:slug', express.static(PUBLIC, files));
 
 app.use((err, req, res, next) => {
-    console.error(`[ERROR] ${req.method} ${req.originalUrl}`, err);
+    if (!(err instanceof Refused)) console.error(`[ERROR] ${req.method} ${req.originalUrl}`, err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: err.status ? err.message : 'Erreur du serveur' });
 });
 
 (async () => {
     db = await openDatabase('database.sqlite');
-    if (!await db.get(`SELECT 1 FROM users WHERE username = 'admin'`)) {
+    if (!await db.get('SELECT 1 FROM users WHERE id = 1')) {
         if (!process.env.DEFAULT_ADMIN_PASSWORD) throw new Error('DEFAULT_ADMIN_PASSWORD is missing in .env, it is needed to create the admin account');
         await db.run(`INSERT INTO users (id, username, password) VALUES (1, 'admin', ?)`, await bcrypt.hash(process.env.DEFAULT_ADMIN_PASSWORD, 10));
     }
