@@ -68,6 +68,7 @@ export async function open3D() {
 }
 
 const getJSON = url => fetch(url).then(r => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); });
+const getAPI = path => window.apiFetch(path).then(r => { if (!r.ok) throw new Error(path + ' ' + r.status); return r.json(); });
 const getImage = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(url)); i.src = url; });
 const optional = p => p.catch(() => null);
 
@@ -80,9 +81,9 @@ async function build(root) {
         optional(getJSON(BASE + '/assets/cadastre_heissenstein_500m.json')),
         optional(getJSON(BASE + '/assets/topo_pente_500m.json')),
         optional(getImage(BASE + '/assets/topo_pente_500m_raw.png')),
-        optional(getJSON(BASE + '/api/lieux')),
-        optional(getJSON(BASE + '/api/lines')),
-        optional(getJSON(BASE + '/api/surfaces')),
+        optional(getAPI('/api/lieux')),
+        optional(getAPI('/api/lines')),
+        optional(getAPI('/api/surfaces')),
     ]);
 
     const { half, n, step } = meta;
@@ -627,7 +628,7 @@ async function build(root) {
         renderer.domElement.style.cursor = pts ? 'crosshair' : '';
         if (wasDrawing && !pts) {
             // fin du dessin (enregistré ou annulé) : recharger les zones
-            fetch(BASE + '/api/surfaces').then(r => r.ok ? r.json() : null).then(d => { if (d) surfaces = d; paintTexture(); }).catch(() => paintTexture());
+            window.apiFetch('/api/surfaces').then(r => r.ok ? r.json() : null).then(d => { if (d) surfaces = d; paintTexture(); }).catch(() => paintTexture());
         } else paintTexture();
         wasDrawing = !!pts;
     }

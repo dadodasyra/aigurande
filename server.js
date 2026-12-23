@@ -190,7 +190,6 @@ const authenticateToken = (req, res, next) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
 
-    // We allow unauthenticated requests for public notes
     if (token) {
         jwt.verify(token, SECRET_KEY, (err, user) => {
             if (!err) req.user = user;
@@ -208,6 +207,12 @@ function requireAuth(req, res, next) {
     }
     next();
 }
+
+// Everything below /api needs a login, except logging in itself
+app.use('/api', (req, res, next) => {
+    if (req.path === '/login') return next();
+    authenticateToken(req, res, () => requireAuth(req, res, next));
+});
 
 // Routes
 // Admin: create user

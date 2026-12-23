@@ -233,7 +233,7 @@ window.saveSurface = function() {
             removeSurfaceLocally(oldId);
             savePromise = Promise.resolve();
         } else {
-            savePromise = fetch(window.BASE_PATH + `/api/surfaces/${oldId}`, {
+            savePromise = apiFetch(`/api/surfaces/${oldId}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': 'Bearer ' + token }
             }).then(() => {
@@ -245,7 +245,7 @@ window.saveSurface = function() {
     }
 
     savePromise.then(() => {
-        fetch(window.BASE_PATH + '/api/surfaces', {
+        apiFetch('/api/surfaces', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -485,7 +485,7 @@ window.deleteCategory = function(type) {
     customConfirm(`Êtes-vous sûr de vouloir supprimer TOUTES les données de la catégorie "${type}" ?`, () => {
         if (type.startsWith('Lieux-dits')) {
             let idsToDelete = linesByData.filter(i => i.data.type === type).map(i => i.data.lieuData.id);
-            Promise.all(idsToDelete.map(id => fetch(window.BASE_PATH + `/api/lieux/${id}`, {
+            Promise.all(idsToDelete.map(id => apiFetch(`/api/lieux/${id}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': 'Bearer ' + token }
             }))).then(() => {
@@ -499,7 +499,7 @@ window.deleteCategory = function(type) {
                 renderLegend();
             }).catch(err => alert("Erreur lors de la suppression."));
         } else {
-            fetch(window.BASE_PATH + `/api/lines/category/${encodeURIComponent(type)}`, {
+            apiFetch(`/api/lines/category/${encodeURIComponent(type)}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': 'Bearer ' + token }
             })
@@ -984,7 +984,7 @@ function saveLine() {
             removeLineLocally(oldId);
             savePromise = Promise.resolve();
         } else {
-            savePromise = fetch(window.BASE_PATH + `/api/lines/${oldId}`, {
+            savePromise = apiFetch(`/api/lines/${oldId}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': 'Bearer ' + token }
             }).then(() => {
@@ -996,7 +996,7 @@ function saveLine() {
     }
 
     savePromise.then(() => {
-        fetch(window.BASE_PATH + '/api/lines', {
+        apiFetch('/api/lines', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -1116,7 +1116,7 @@ window.syncOfflineLines = async function() {
     let syncedAny = false;
     for (let line of backupLineQueue) {
         try {
-            let res = await fetch(window.BASE_PATH + '/api/lines', {
+            let res = await apiFetch('/api/lines', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
                 body: JSON.stringify(line)
@@ -1144,7 +1144,7 @@ window.syncOfflineLines = async function() {
 }
 
 function loadSavedLines() {
-    fetch(window.BASE_PATH + '/api/lines')
+    apiFetch('/api/lines')
         .then(res => res.json())
         .then(data => {
             if (data.error) return;
@@ -1168,7 +1168,7 @@ function loadSavedLines() {
 }
 
 window.loadSavedSurfaces = function() {
-    fetch(window.BASE_PATH + '/api/surfaces')
+    apiFetch('/api/surfaces')
         .then(res => res.json())
         .then(data => {
             if (data.error) return;
@@ -1195,7 +1195,7 @@ window.syncOfflineSurfaces = async function() {
     let syncedAny = false;
     for (let surface of backupQueue) {
         try {
-            let res = await fetch(window.BASE_PATH + '/api/surfaces', {
+            let res = await apiFetch('/api/surfaces', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
                 body: JSON.stringify(surface)
@@ -1229,7 +1229,7 @@ async function refreshSurfaceChanges() {
     if (!navigator.onLine || document.hidden) return;
 
     try {
-        const res = await fetch(window.BASE_PATH + `/api/surfaces/changes?since=${lastSurfaceEventId}&limit=150`);
+        const res = await apiFetch(`/api/surfaces/changes?since=${lastSurfaceEventId}&limit=150`);
         if (!res.ok) return;
         const payload = await res.json();
         const changes = payload.changes || [];
@@ -1264,7 +1264,7 @@ async function refreshLineChanges() {
     if (!navigator.onLine || document.hidden) return;
 
     try {
-        const res = await fetch(window.BASE_PATH + `/api/lines/changes?since=${lastLineEventId}&limit=150`);
+        const res = await apiFetch(`/api/lines/changes?since=${lastLineEventId}&limit=150`);
         if (!res.ok) return;
         const payload = await res.json();
         const changes = payload.changes || [];
@@ -1294,7 +1294,7 @@ window.startLinesAutoRefresh = function() {
 }
 
 window.loadSavedLieux = function() {
-    fetch(window.BASE_PATH + '/api/lieux')
+    apiFetch('/api/lieux')
         .then(res => res.json())
         .then(data => {
             if (data.error) return;
@@ -1356,7 +1356,7 @@ function bindLieuPopup(marker, lieu) {
 }
 
 function saveLieuDit(title, description, icon, lat, lng) {
-    fetch(window.BASE_PATH + '/api/lieux', {
+    apiFetch('/api/lieux', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -1384,7 +1384,7 @@ window.editLieuDit = function(lieuId) {
 
     customLieuPrompt("Modifier Lieu-dit", lieu.title, lieu.icon, lieu.description, (newTitle, newIcon, newDesc) => {
         if (!newTitle) return;
-        fetch(window.BASE_PATH + `/api/lieux/${lieu.id}`, {
+        apiFetch(`/api/lieux/${lieu.id}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -1415,7 +1415,7 @@ window.editLieuDit = function(lieuId) {
 
 window.deleteLieuDit = function(lieuId) {
     customConfirm("Supprimer ce lieu-dit ?", () => {
-        fetch(window.BASE_PATH + `/api/lieux/${lieuId}`, {
+        apiFetch(`/api/lieux/${lieuId}`, {
             method: 'DELETE',
             headers: { 'Authorization': 'Bearer ' + token }
         })
@@ -1489,7 +1489,7 @@ window.deleteLine = function(lineId) {
             return;
         }
 
-        fetch(window.BASE_PATH + `/api/lines/${lineId}`, {
+        apiFetch(`/api/lines/${lineId}`, {
             method: 'DELETE',
             headers: { 'Authorization': 'Bearer ' + token }
         }).then(res => {
@@ -1727,7 +1727,7 @@ window.deleteSurface = function(surfaceId) {
             return;
         }
 
-        fetch(window.BASE_PATH + `/api/surfaces/${surfaceId}`, {
+        apiFetch(`/api/surfaces/${surfaceId}`, {
             method: 'DELETE',
             headers: { 'Authorization': 'Bearer ' + token }
         }).then(res => {

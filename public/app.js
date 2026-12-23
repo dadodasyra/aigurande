@@ -8,6 +8,13 @@ window.appStorage = (function () {
 })();
 window.BASE_PATH = window.location.pathname.replace(/\/[^\/]*$/, "");
 
+// Every /api call goes through here: adds the base path and the login token
+window.apiFetch = function(path, options = {}) {
+    const headers = { ...options.headers };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    return fetch(window.BASE_PATH + path, { ...options, headers });
+};
+
 let map;
 let geojsonLayer;
 let currentParcelId = null;
@@ -265,6 +272,7 @@ function onEachFeature(feature, layer) {
 }
 
 function openPanel(feature) {
+    if (!token) { openLogin(); return; }
     currentParcelId = feature.id;
     const shortId = String(currentParcelId).slice(-4);
     document.getElementById('panel-title').innerText = `Parcelle ${shortId}`;
@@ -511,7 +519,7 @@ window.openCommentsModal = function(entityType, id, label) {
             return;
         }
 
-        fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
+        apiFetch(`/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -542,7 +550,7 @@ window.closeCommentsModal = function() {
 
 window.deleteComment = function(commentId) {
     if (!token) return;
-    fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
+    apiFetch(`/api/comments/${commentId}`, {
         method: 'DELETE',
         headers: { 'Authorization': 'Bearer ' + token }
     })
@@ -559,7 +567,7 @@ window.editComment = function(commentId, currentContent) {
         const content = String(newContent || '').trim();
         if (!content) return;
 
-        fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
+        apiFetch(`/api/comments/${commentId}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -576,7 +584,7 @@ window.editComment = function(commentId, currentContent) {
 }
 
 function loadComments(entityRef) {
-    fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(entityRef)}`)
+    apiFetch(`/api/comments/${encodeURIComponent(entityRef)}`)
         .then(res => {
             if (!res.ok) throw new Error('Comment load failed');
             return res.json();
@@ -664,7 +672,7 @@ window.addEventListener('touchmove', (e) => resizePanel(e.touches[0].clientY));
 window.onload = () => {
     initMap();
     updateAuthUI();
-    checkSession();
+    if (token) checkSession(); else openLogin();
     syncOfflineNotes(); // Force synchronisation au chargement de la page
 
     map.on('locationfound', onLocationFound);
@@ -794,7 +802,7 @@ window.loadGlobalRating = function(entityRef, containerId) {
     
     container.innerHTML = generateStarsHTML(0, entityRef);
     
-    fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(entityRef)}`)
+    apiFetch(`/api/ratings/${encodeURIComponent(entityRef)}`)
         .then(res => res.json())
         .then(data => {
             const rating = data.rating || 0;
@@ -844,7 +852,7 @@ window.submitGlobalRating = function(entityRef, rating) {
         return;
     }
 
-    fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(entityRef)}`, {
+    apiFetch(`/api/ratings/${encodeURIComponent(entityRef)}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -873,7 +881,7 @@ window.syncOfflineRatings = async function() {
 
     for (let item of queue) {
         try {
-            let res = await fetch(window.BASE_PATH + `/api/ratings/${encodeURIComponent(item.entityRef)}`, {
+            let res = await apiFetch(`/api/ratings/${encodeURIComponent(item.entityRef)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
                 body: JSON.stringify({ rating: item.rating })
@@ -1018,6 +1026,7 @@ function loadTopoLayer() {
 
 // Vue 3D : three.js + données de l'export topoexport (voir view3d.js), chargée seulement à l'ouverture
 window.open3DView = function () {
+    if (!token) { openLogin(); return; }
     import(window.BASE_PATH + '/view3d.js')
         .then(m => m.open3D())
         .catch(err => { console.error('3D view failed to load', err); });

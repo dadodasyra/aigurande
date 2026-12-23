@@ -59,23 +59,27 @@ function closeAdmin() {
     document.getElementById('admin-modal').style.display = 'none';
 }
 
-function logout() {
+function clearSession() {
     token = null;
     currentUser = null;
     appStorage.removeItem('token');
     appStorage.removeItem('username');
     updateAuthUI();
-    if (currentParcelId) loadNotes(currentParcelId);
+}
+
+function logout() {
+    clearSession();
+    window.location.reload(); // nothing may stay on screen after logging out
 }
 
 // A token can stop being valid (expired, or the server key was changed). Without this
 // check the user still looks logged in, but everything they draw is refused and lost.
 function checkSession() {
     if (!token) return;
-    fetch(window.BASE_PATH + '/api/me', { headers: { 'Authorization': 'Bearer ' + token } })
+    apiFetch('/api/me', { headers: { 'Authorization': 'Bearer ' + token } })
         .then(res => {
             if (res.status !== 401) return;
-            logout();
+            clearSession();
             openLogin();
             document.getElementById('login-error').innerText = 'Votre session a expiré, veuillez vous reconnecter.';
         })
@@ -87,7 +91,7 @@ document.getElementById('login-form').addEventListener('submit', function(e) {
     const u = document.getElementById('username').value;
     const p = document.getElementById('password').value;
     
-    fetch(window.BASE_PATH + '/api/login', {
+    apiFetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: u, password: p })
@@ -99,10 +103,7 @@ document.getElementById('login-form').addEventListener('submit', function(e) {
             currentUser = res.body.username;
             appStorage.setItem('token', token);
             appStorage.setItem('username', currentUser);
-            document.getElementById('login-error').innerText = '';
-            closeLogin();
-            updateAuthUI();
-            if (currentParcelId) loadNotes(currentParcelId);
+            window.location.reload(); // load everything that needs a login
         } else {
             document.getElementById('login-error').innerText = res.body.error || 'Erreur inconnue';
         }
@@ -114,7 +115,7 @@ document.getElementById('admin-form').addEventListener('submit', function(e) {
     const u = document.getElementById('new-username').value;
     const p = document.getElementById('new-password').value;
 
-    fetch(window.BASE_PATH + '/api/users', {
+    apiFetch('/api/users', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
