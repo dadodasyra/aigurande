@@ -22,7 +22,9 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 ## Projects
 - Creating a project (admin, from the home page) inserts a row and queues `project-data.js`: Etalab cadastre within the radius, IGN relief, aerial photo, BD TOPO and LiDAR trees. It takes well under a minute. Outside of IGN's coverage there are no slopes and no 3D, and the map still works.
 - Existing files are kept: to rebuild one, delete it and run `node project-data.js data/<slug> '{"lat":..,"lng":..,"radius":..}'`.
-- Two projects have files made another way, so don't rebuild those: Heissenstein's slopes and 3D (`scripts/topoexport`) and Aigurande's cadastre (both whole communes).
+- Two projects have files made another way, so don't rebuild those: Heissenstein's slopes and 3D (`scripts/topoexport`) and Aigurande's cadastre (whole communes).
+- "Changer la zone de travail" (admin, project's menu) limits the parcels to another circle: `area_*` columns, `changeArea` in `server.js` and `project-data.js`. Parcels in use (project parcels, notes, ratings, messages) are kept wherever they are, slopes and 3D don't change, and the first file stays as `cadastre.first.json`. It downloads parcels only when the new circle goes beyond the previous one. The project is `updating` meanwhile and stays usable.
+- "Renommer" changes the name but never the address (`slug`), so that shared links keep working.
 - "Retirer" only sets `archived`, nothing is erased.
 
 ## Access

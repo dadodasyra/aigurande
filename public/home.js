@@ -1,8 +1,9 @@
 // Project list, project creation and access management
 import * as L from './vendor/leaflet.js';
 import { icon, placeIcon } from './icons.js';
-import { api, ask, esc, openAccountMenu, openLogin, openMenu, session, toast } from './common.js';
+import { api, apiFetch, ask, esc, number, openAccountMenu, openLogin, openMenu, plural, session, toast } from './common.js';
 import { chooseOther, symbolButtons } from './symbols.js';
+import { ParcelLayer, SteadySvg } from './vectors.js';
 import { setupZoom } from './zoom.js';
 
 const byId = id => document.getElementById(id);
@@ -32,7 +33,7 @@ const aerial = p => { // photo of the place, straight from IGN
     return 'https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&STYLES=&CRS=EPSG:4326&FORMAT=image/jpeg&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&WIDTH=640&HEIGHT=305'
         + `&BBOX=${[p.lat - dLat, p.lng - dLng, p.lat + dLat, p.lng + dLng].map(v => v.toFixed(6)).join()}`;
 };
-const statusText = p => p.status === 'building' ? 'Préparation : ' + (p.statusDetail || 'en attente…') : p.status === 'error' ? 'Échec : ' + p.statusDetail : p.statusDetail.split(' · ')[0];
+const statusText = p => p.status === 'building' ? 'Préparation : ' + (p.statusDetail || 'en attente…') : p.status === 'updating' ? 'Mise à jour de la zone de travail…' : p.status === 'error' ? 'Échec : ' + p.statusDetail : p.statusDetail.split(' · ')[0];
 
 let refreshTimer = null;
 async function refreshProjects() {
@@ -45,7 +46,7 @@ async function refreshProjects() {
         ${me.admin ? `<button class="icon-btn" data-menu="${p.slug}" aria-label="Options de ${esc(p.name)}">${icon('more')}</button>` : ''}
     </article>`).join('') || `<p class="muted">${me.admin ? 'Aucun projet pour l’instant.' : 'Vous n’avez accès à aucun projet. Demandez à l’administrateur.'}</p>`;
     clearTimeout(refreshTimer);
-    if (projects.some(p => p.status === 'building')) refreshTimer = setTimeout(() => refreshProjects().catch(() => {}), 2000);
+    if (projects.some(p => ['building', 'updating'].includes(p.status))) refreshTimer = setTimeout(() => refreshProjects().catch(() => {}), 2000);
 }
 byId('projects').addEventListener('click', e => {
     const button = e.target.closest('[data-menu]');
@@ -53,9 +54,20 @@ byId('projects').addEventListener('click', e => {
     const p = projects.find(x => x.slug === button.dataset.menu);
     openMenu(button, [
         ...(p.status === 'error' ? [{ icon: 'retry', label: 'Relancer la préparation', run: () => api(`/projects/${p.slug}/build`, 'POST', {}).finally(refreshProjects) }] : []),
+        { icon: 'edit', label: 'Renommer', run: () => rename(p) },
+        ...(p.status === 'ready' ? [{ icon: 'zone', label: 'Changer la zone de travail', run: () => openArea(p) }] : []),
         { icon: 'eyeOff', label: 'Retirer de la liste', danger: true, run: () => archive(p) }
     ]);
 });
+async function rename(p) {
+    const done = await ask({
+        title: `Renommer « ${p.name} »`, submit: 'Enregistrer',
+        html: `<label class="field">Nom du projet <input name="name" maxlength="80" value="${esc(p.name)}" required></label>
+            <label class="field">Nom du repère au centre <input name="marker" maxlength="80" value="${esc(p.marker)}"></label>`,
+        onSubmit: f => api('/projects/' + p.slug, 'PUT', { name: f.elements.name.value, marker: f.marker.value })
+    });
+    if (done) { await refreshProjects(); await refreshPeople(); }
+}
 async function archive(p) {
     const done = await ask({
         title: `Retirer « ${p.name} » ?`, submit: 'Retirer', danger: true,
@@ -65,20 +77,23 @@ async function archive(p) {
     if (done) { await refreshProjects(); await refreshPeople(); }
 }
 
-// ---------- creation ----------
+// ---------- creation, and change of the area where parcels are loaded ----------
 let pickMap = null, centre = null, shapes = null, symbol = '📌';
+let area = null; // the project whose area is being changed: { project, parcels, drawings, used, layers }
 const form = byId('new-project');
 form.innerHTML = `
-    <label class="field">Nom du projet <input name="name" maxlength="80" required></label>
+    <h3></h3>
+    <fieldset class="stack" data-new><label class="field">Nom du projet <input name="name" maxlength="80" required></label>
     <div class="search">
         <label class="field">Où ? <input name="place" placeholder="Commune, adresse, ou latitude, longitude" autocomplete="off"></label>
         <div id="p-results"></div>
-    </div>
-    <p class="muted small">Touchez la carte pour placer le centre. Les parcelles sont chargées dans le cercle ; les pentes et la 3D couvrent le carré.</p>
+    </div></fieldset>
+    <p class="muted small" data-help></p>
     <div id="p-map"></div>
     <label class="field">Rayon : <strong id="p-radius"></strong> <input name="radius" type="range" min="200" max="3000" step="50" value="500"></label>
-    <label class="field">Nom du repère au centre <input name="marker" maxlength="80" placeholder="Par exemple : la grange, le camp"></label>
-    <div class="field">Symbole du repère<div id="p-symbols" class="symbols"></div></div>
+    <div class="row" data-area><p id="p-count" role="status"></p><button type="button" class="btn small" data-fit>Entourer les dessins</button></div>
+    <fieldset class="stack" data-new><label class="field">Nom du repère au centre <input name="marker" maxlength="80" placeholder="Par exemple : la grange, le camp"></label>
+    <div class="field">Symbole du repère<div id="p-symbols" class="symbols"></div></div></fieldset>
     <p class="error" role="alert"></p>
     <div class="row end"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Créer le projet</button></div>`;
 
@@ -91,25 +106,42 @@ byId('p-symbols').addEventListener('click', async e => {
     symbol = button.dataset.k || await chooseOther(symbol) || symbol;
     drawSymbols();
 });
-function toggleForm(open) {
-    form.hidden = !open;
-    byId('new-project-btn').disabled = open;
-    if (!open) return;
+function closeForm() {
+    form.hidden = true;
+    byId('new-project-btn').disabled = false;
+    area?.layers.forEach(layer => layer.remove());
+    area = centre = null;
+}
+function openForm(project = null) { // null: a new one
+    if (!form.hidden) closeForm();
+    form.reset();
+    form.hidden = false;
+    byId('new-project-btn').disabled = true;
+    form.querySelectorAll('[data-new]').forEach(part => { part.hidden = part.disabled = !!project; });
+    form.querySelector('[data-area]').hidden = !project;
+    form.querySelector('h3').innerText = project ? `Zone de travail de « ${project.name} »` : 'Nouveau projet';
+    form.querySelector('[data-help]').innerText = project
+        ? 'Touchez la carte pour déplacer le cercle. Les parcelles en dehors ne seront plus chargées, sauf celles du projet et celles qui ont une note, un avis ou un message. Vous pourrez agrandir la zone plus tard.'
+        : 'Touchez la carte pour placer le centre. Les parcelles sont chargées dans le cercle ; les pentes et la 3D couvrent le carré.';
+    form.querySelector('.primary').innerText = project ? 'Changer la zone' : 'Créer le projet';
+    form.querySelector('.primary').disabled = false;
+    form.querySelector('.error').innerText = byId('p-count').innerText = '';
     if (!pickMap) {
         const ign = (layer, format) => L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&FORMAT=image/${format}&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,
             { maxZoom: 19, attribution: '© IGN' });
         const plan = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'png');
         pickMap = L.map('p-map', { layers: [plan] }).setView([46.6, 2.4], 5);
+        pickMap._createRenderer = options => new SteadySvg(options);
         setupZoom(pickMap);
         L.control.layers({ 'Plan': plan, 'Photo aérienne': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg') }, null, { collapsed: false }).addTo(pickMap);
         pickMap.on('click', e => setCentre(e.latlng.lat, e.latlng.lng));
     }
     drawSymbols();
     drawShapes();
-    form.elements.name.focus();
+    if (project) form.scrollIntoView({ block: 'start', behavior: 'smooth' }); else form.elements.name.focus();
 }
-byId('new-project-btn').onclick = () => toggleForm(true);
-form.querySelector('[data-cancel]').onclick = () => toggleForm(false);
+byId('new-project-btn').onclick = () => openForm();
+form.querySelector('[data-cancel]').onclick = closeForm;
 form.radius.oninput = drawShapes;
 
 function setCentre(lat, lng, zoom) {
@@ -124,10 +156,66 @@ function drawShapes() {
     shapes?.remove();
     if (!centre) return;
     shapes = L.featureGroup([
-        L.circle(centre, { radius, color: '#11507b', weight: 2, fillOpacity: 0.08 }),
-        L.rectangle(L.latLng(centre).toBounds(2 * half), { color: '#e8720c', weight: 1.5, dashArray: '6 5', fill: false }),
-        L.circleMarker(centre, { radius: 5, color: '#a8281c', fillOpacity: 1 })
+        L.circle(centre, { radius, color: area ? '#e8720c' : '#11507b', weight: area ? 3 : 2, fillOpacity: area ? 0 : 0.08, interactive: false }),
+        ...(area ? [] : [L.rectangle(L.latLng(centre).toBounds(2 * half), { color: '#e8720c', weight: 1.5, dashArray: '6 5', fill: false, interactive: false })]),
+        L.circleMarker(centre, { radius: 5, color: '#a8281c', fillOpacity: 1, interactive: false })
     ]).addTo(pickMap);
+    if (area) countParcels(radius);
+}
+
+// Changing the area: the parcels as they are now, the drawings, and what the circle keeps
+const REACH = 3000; // metres: the largest circle. What is drawn further from the project doesn't count
+const metresFrom = ([lat0, lng0]) => { const east = 111320 * Math.cos(lat0 * Math.PI / 180); return ([lat, lng]) => Math.hypot((lat - lat0) * 111132, (lng - lng0) * east); };
+async function openArea(project) {
+    openForm(project);
+    const error = form.querySelector('.error'), submit = form.querySelector('.primary'), mine = area = { project, layers: [], parcels: [] };
+    submit.disabled = true;
+    byId('p-count').innerText = 'Chargement des parcelles…';
+    pickMap.setView([project.lat, project.lng], 15);
+    try {
+        const [now, cadastre] = await Promise.all([api(`/projects/${project.slug}/area`), apiFetch('/data/cadastre.json', {}, project.slug).then(res => { if (!res.ok) throw new Error('Les parcelles n’ont pas pu être chargées'); return res.json(); })]);
+        if (area !== mine) return; // closed meanwhile
+        const layer = new ParcelLayer([project.lat, project.lng]);
+        area.used = new Set(now.parcels);
+        area.drawings = now.drawings.filter(d => d.kind !== 'place'); // a place needs no parcel under it
+        area.parcels = cadastre.features.map(f => {
+            const id = String(f.id || f.properties.id), rings = (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates]).flat();
+            layer.add(id, rings);
+            return { id, points: rings.flat().map(([lng, lat]) => [lat, lng]) };
+        });
+        layer.setLook({ color: '#5b6b75', opacity: 0.8, marked: '#11507b' });
+        area.parcelLayer = layer;
+        area.layers = [layer, L.featureGroup(area.drawings.map(d => (d.kind === 'zone' ? L.polygon : L.polyline)(d.points, { color: d.color || 'red', weight: 2.5, fillOpacity: 0.15, interactive: false })))];
+        area.layers.forEach(one => one.addTo(pickMap));
+        submit.disabled = false;
+        if (now.chosen) show([now.lat, now.lng], now.radius); else fit();
+    } catch (err) { if (area === mine) { byId('p-count').innerText = ''; error.innerText = err.message; } }
+}
+function show(middle, radius) {
+    form.radius.value = radius;
+    setCentre(...middle);
+    pickMap.fitBounds(L.latLng(centre).toBounds(2 * Number(form.radius.value)), { animate: false });
+}
+function fit() { // the circle around the drawings and the parcels in use, with some margin
+    const { project, drawings, parcels, used } = area, near = metresFrom([project.lat, project.lng]);
+    const shapesNear = [...drawings.map(d => d.points), ...parcels.filter(p => used.has(p.id)).map(p => p.points)].filter(points => points.every(p => near(p) < REACH));
+    const points = shapesNear.flat();
+    if (!points.length) { show([project.lat, project.lng], project.radius); return; }
+    const middle = [0, 1].map(i => { const all = points.map(p => p[i]); return (Math.min(...all) + Math.max(...all)) / 2; });
+    show(middle, Math.ceil((Math.max(...points.map(metresFrom(middle))) + 100) / 50) * 50);
+}
+form.querySelector('[data-fit]').onclick = fit;
+let counting = 0;
+function countParcels(radius) { // once per picture while the slider moves
+    cancelAnimationFrame(counting);
+    counting = requestAnimationFrame(() => {
+        if (!area?.parcelLayer) return;
+        const distance = metresFrom(centre), inside = p => distance(p) <= radius, kept = area.parcels.filter(p => area.used.has(p.id) || p.points.some(inside));
+        area.parcelLayer.setMarked(kept.map(p => p.id));
+        const out = area.drawings.filter(d => !d.points.every(inside)).length;
+        byId('p-count').innerHTML = `<strong>Environ ${plural(kept.length, 'parcelle')}</strong>, contre ${number(area.parcels.length)} aujourd’hui.`
+            + (out ? ` ${out > 1 ? `${out} dessins dépassent du cercle : ils restent` : 'Un dessin dépasse du cercle : il reste'}, mais les parcelles dessous peuvent manquer.` : '');
+    });
 }
 
 let searchTimer = null;
@@ -154,13 +242,13 @@ async function search() {
 form.addEventListener('submit', async e => {
     e.preventDefault();
     const error = form.querySelector('.error'), button = form.querySelector('.primary');
+    if (area && button.disabled) return;
     if (!centre) { error.innerText = 'Placez d’abord le centre du projet sur la carte.'; return; }
     button.disabled = true;
     try {
-        await api('/projects', 'POST', { name: form.elements.name.value, marker: form.marker.value, icon: symbol, lat: centre[0], lng: centre[1], radius: form.radius.value });
-        form.reset();
-        centre = null;
-        toggleForm(false);
+        if (area) await api(`/projects/${area.project.slug}/area`, 'PUT', { lat: centre[0], lng: centre[1], radius: form.radius.value });
+        else await api('/projects', 'POST', { name: form.elements.name.value, marker: form.marker.value, icon: symbol, lat: centre[0], lng: centre[1], radius: form.radius.value });
+        closeForm();
         await refreshProjects();
         await refreshPeople();
     } catch (err) { error.innerText = err.message; }

@@ -17,8 +17,9 @@ CREATE TABLE IF NOT EXISTS projects (
     lat REAL NOT NULL,
     lng REAL NOT NULL,
     zoom INTEGER NOT NULL DEFAULT 16,
-    radius INTEGER NOT NULL,            -- parcels are loaded up to this distance (m)
-    status TEXT NOT NULL DEFAULT 'building',  -- building | ready | error
+    radius INTEGER NOT NULL,            -- parcels are loaded up to this distance (m), unless the area was changed since
+    area_lat REAL, area_lng REAL, area_radius INTEGER, -- the circle chosen later for the parcels; slopes and 3D stay where they are
+    status TEXT NOT NULL DEFAULT 'building',  -- building | ready | updating (its parcels) | error
     status_detail TEXT NOT NULL DEFAULT '',
     archived INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL DEFAULT 1,      -- grows with every change; open maps poll it
@@ -139,6 +140,8 @@ async function openDatabase(file) {
         close: () => new Promise((resolve, reject) => raw.close(err => err ? reject(err) : resolve()))
     };
     await db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;' + SCHEMA);
+    const columns = (await db.all('PRAGMA table_info(projects)')).map(c => c.name);
+    for (const column of ['area_lat REAL', 'area_lng REAL', 'area_radius INTEGER']) if (!columns.includes(column.split(' ')[0])) await db.run(`ALTER TABLE projects ADD COLUMN ${column}`);
     await correct(db);
     return db;
 }

@@ -123,6 +123,9 @@ dialog .row.end { margin-top: 4px; }
 .project .about { padding: 11px 52px 13px 14px; }
 .project .icon-btn { position: absolute; right: 6px; bottom: 8px; }
 .box { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+#new-project { margin-bottom: 16px; scroll-margin-top: 68px; }
+#new-project [data-area] p { flex: 1 1 260px; }
 #p-map { height: 360px; border-radius: var(--radius); z-index: 0; }
 .search { position: relative; }
 #p-results { position: absolute; z-index: 1000; left: 0; right: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); box-shadow: var(--shadow); }

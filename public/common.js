@@ -52,10 +52,10 @@ function saveSession(token, username) {
     else { siteStorage.removeItem('token'); siteStorage.removeItem('username'); }
 }
 
-export function apiFetch(path, options = {}) {
+export function apiFetch(path, options = {}, project = '') { // project: from the list, the API of one map
     const headers = { ...options.headers };
     if (session.token) headers.Authorization = 'Bearer ' + session.token;
-    return fetch(BASE + '/api' + path, { ...options, headers });
+    return fetch(`${BASE}${project && '/' + project}/api${path}`, { ...options, headers });
 }
 
 // JSON call that throws the server's message when it refuses

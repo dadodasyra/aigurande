@@ -66,7 +66,8 @@ async function smokeTest() {
         await again.run('DELETE FROM drawings WHERE id = 900');
         await again.close();
         fs.mkdirSync(path.join(cwd, 'data/one'), { recursive: true });
-        fs.writeFileSync(path.join(cwd, 'data/one/cadastre.json'), '{"features":[]}');
+        const square = (id, east) => ({ type: 'Feature', id, properties: {}, geometry: { type: 'Polygon', coordinates: [[[7 + east, 48], [7.0005 + east, 48], [7.0005 + east, 48.0005], [7 + east, 48]]] } });
+        fs.writeFileSync(path.join(cwd, 'data/one/cadastre.json'), JSON.stringify({ communes: { 99001: 'Near', 99002: 'Far' }, features: [square('990010000A0001', 0), square('p1', 0.05), square('990020000A0002', 0.05)] }));
         fs.writeFileSync(path.join(cwd, 'data/one/secret.json'), '{}');
 
         start();
@@ -106,7 +107,7 @@ async function smokeTest() {
         same('projects of bob', (await call('projects', 200, '/api/projects', bob)).map(p => p.slug), ['one']);
         for (const [method, url] of [['GET', 'state'], ['GET', 'project'], ['GET', 'data/cadastre.json'], ['POST', 'drawings'], ['POST', 'scenarios']]) await call('project of someone else', 404, '/two/api/' + url, bob, method, method === 'GET' ? undefined : {});
         for (const [method, url] of [['GET', '/api/users'], ['POST', '/api/users'], ['PUT', `/api/users/${id}/projects`], ['PUT', '/api/users/1/password'], ['POST', '/api/projects'],
-            ['DELETE', '/api/projects/one'], ['POST', '/api/projects/one/build']]) await call('not an admin', 403, url, bob, method, method === 'GET' ? undefined : {});
+            ['DELETE', '/api/projects/one'], ['PUT', '/api/projects/one'], ['GET', '/api/projects/one/area'], ['PUT', '/api/projects/one/area'], ['POST', '/api/projects/one/build']]) await call('not an admin', 403, url, bob, method, method === 'GET' ? undefined : {});
         await call('project without a centre', 400, '/api/projects', admin, 'POST', { name: 'x', radius: 500 });
 
         // Data written in a project comes back there, and only there
@@ -143,6 +144,20 @@ async function smokeTest() {
             const res = await json(`/two/api/${url}`, { method, headers: { Authorization: 'Bearer ' + admin }, body: body && JSON.stringify(body) });
             same(`${method} ${url} through another project`, res.status === 404 || res.status === 403, true);
         }
+
+        // A project can be renamed, and its parcels limited to another circle, except those in use
+        await call('rename', 200, '/api/projects/one', admin, 'PUT', { name: 'New name', marker: '' });
+        await call('rename to nothing', 400, '/api/projects/one', admin, 'PUT', { name: ' ' });
+        const projectOne = async () => (await call('projects', 200, '/api/projects', admin)).find(p => p.slug === 'one');
+        same('renamed', [(await projectOne()).name, (await projectOne()).marker], ['New name', 'New name']);
+        await call('area without a centre', 400, '/api/projects/one/area', admin, 'PUT', { radius: 300 });
+        await call('area too large', 400, '/api/projects/one/area', admin, 'PUT', { lat: 48, lng: 7, radius: 5000 });
+        const before = await call('area', 200, '/api/projects/one/area', admin);
+        same('area', [before.radius, before.chosen, before.parcels, before.drawings.map(d => d.kind).sort()], [500, false, ['p1'], ['line', 'zone']]);
+        await call('change the area', 200, '/api/projects/one/area', admin, 'PUT', { lat: 48, lng: 7, radius: 300 });
+        for (let i = 0; i < 50 && (await projectOne()).status !== 'ready'; i++) await new Promise(r => setTimeout(r, 100));
+        same('parcels of the new area', (await call('parcels', 200, '/one/api/data/cadastre.json', bob)).features.map(f => f.id), ['990010000A0001', 'p1']);
+        same('new area', [(await projectOne()).statusDetail, (await call('area', 200, '/api/projects/one/area', admin)).radius, JSON.parse(fs.readFileSync(path.join(cwd, 'data/one/cadastre.first.json'))).features.length], ['2 parcelles (Near)', 300, 3]);
 
         await call('edit', 200, `/one/api/drawings/${zone}`, bob, 'PUT', { name: 'y' });
         await call('edit', 200, `/one/api/drawings/${zone}`, admin, 'PUT', { name: 'z' }); // any member can edit

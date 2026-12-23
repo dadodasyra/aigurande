@@ -4,6 +4,8 @@
 //   3d/{meta.json,terrain.bin,satellite.jpg,vectors.json}   3D view (IGN RGE ALTI, BD ORTHO, BD TOPO, LiDAR HD)
 //
 // usage: node project-data.js <folder> '{"lat":..,"lng":..,"radius":..}'
+//        with {"area":{lat,lng,radius},"loaded":{lat,lng,radius},"keep":[ids]}: only changes the parcels of an existing
+//        project to another circle. `loaded` is the previous circle, `keep` the parcels to keep wherever they are.
 // Files that already exist are kept: delete one to rebuild it. Each printed line is a progress
 // message shown to the user, and the last one is the result. Run by server.js for new projects.
 const fs = require('fs');
@@ -68,7 +70,7 @@ function distanceToCentre(polygon) { // of [ring, ...holes] in local metres; 0 w
 }
 
 // ---------- parcels ----------
-async function buildCadastre(dir, frame, radius) {
+async function downloadParcels(frame, radius) {
     const points = [[0, 0]]; // enough points to meet every commune that the circle touches
     for (const [r, n] of [[radius / 2, 6], [radius, 16]]) for (let i = 0; i < n; i++) points.push([r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n)]);
     const found = await Promise.all(points.map(async ([x, y]) => JSON.parse(await download(
@@ -76,23 +78,48 @@ async function buildCadastre(dir, frame, radius) {
     const communes = [...new Map(found.flat().map(c => [c.code, c.nom]))];
     if (!communes.length) throw new Error('Aucune commune française à cet endroit');
 
-    const features = [], used = [];
+    const features = [], loaded = new Set();
     for (const [code, name] of communes) {
         console.log(`Cadastre de ${name}…`);
         const department = code.startsWith('97') ? code.slice(0, 3) : code.slice(0, 2);
         const gz = await download(`https://cadastre.data.gouv.fr/data/etalab-cadastre/latest/geojson/communes/${department}/${code}/cadastre-${code}-parcelles.json.gz`, { missingOk: true });
         if (!gz) continue; // no digital cadastre for this commune
-        const before = features.length;
+        loaded.add(code);
         for (const f of JSON.parse(zlib.gunzipSync(gz)).features) {
-            if (!f.geometry || Math.min(...polygonsOf(f.geometry).map(p => distanceToCentre(p.map(r => r.map(frame.toLocal))))) > radius) continue;
+            if (!f.geometry || !within(f, frame, radius)) continue;
             const { numero, contenance, arpente, created, updated } = f.properties;
             features.push({ type: 'Feature', id: f.id || f.properties.id, geometry: f.geometry, properties: { numero, contenance, arpente, created, updated } });
         }
-        if (features.length > before) used.push(name);
     }
-    if (!features.length) throw new Error(`Pas de cadastre numérique ici (${communes.map(c => c[1]).join(', ')})`);
-    save(path.join(dir, 'cadastre.json'), JSON.stringify({ type: 'FeatureCollection', communes: Object.fromEntries(communes), features }));
-    return `${features.length} parcelles (${used.join(', ')})`;
+    return { features, communes: Object.fromEntries(communes), loaded };
+}
+const within = (f, frame, radius) => polygonsOf(f.geometry).some(p => distanceToCentre(p.map(r => r.map(frame.toLocal))) <= radius);
+const communeOf = f => String(f.id).slice(0, 5);
+function saveParcels(dir, features, communes) {
+    const names = Object.entries(communes).filter(([code]) => features.some(f => communeOf(f) === code));
+    save(path.join(dir, 'cadastre.json'), JSON.stringify({ type: 'FeatureCollection', communes: Object.fromEntries(names), features }));
+    return `${features.length} ${features.length > 1 ? 'parcelles' : 'parcelle'} (${names.map(([, name]) => name).join(', ')})`;
+}
+async function buildCadastre(dir, frame, radius) {
+    const { features, communes } = await downloadParcels(frame, radius);
+    if (!features.length) throw new Error(`Pas de cadastre numérique ici (${Object.values(communes).join(', ')})`);
+    return saveParcels(dir, features, communes);
+}
+async function changeArea(dir, { area, loaded, keep }) {
+    const file = path.join(dir, 'cadastre.json'), first = path.join(dir, 'cadastre.first.json'), frame = localFrame(area.lat, area.lng), kept = new Set(keep);
+    let { features, communes = {} } = JSON.parse(fs.readFileSync(file));
+    for (const f of features) f.id = String(f.id || f.properties.id);
+    const [x, y] = frame.toLocal([loaded.lng, loaded.lat]);
+    if (Math.hypot(x, y) + area.radius > loaded.radius) { // some of it was never loaded
+        const found = await downloadParcels(frame, area.radius), ids = new Set(found.features.map(f => f.id));
+        // Kept from the file: what is in use, even if the cadastre no longer has it, and the communes that could not be downloaded
+        features = [...found.features, ...features.filter(f => !ids.has(f.id) && (kept.has(f.id) || !found.loaded.has(communeOf(f))))];
+        communes = { ...communes, ...found.communes };
+    }
+    features = features.filter(f => kept.has(f.id) || within(f, frame, area.radius));
+    if (!features.length) throw new Error('aucune parcelle à cet endroit');
+    if (!fs.existsSync(first)) fs.copyFileSync(file, first); // nothing is erased: the parcels as they were at first
+    return saveParcels(dir, features, communes);
 }
 
 // ---------- rasters ----------
@@ -266,5 +293,6 @@ module.exports = { localFrame };
 
 if (require.main === module) {
     const [dir, options] = process.argv.slice(2);
-    buildProject(dir, JSON.parse(options)).then(result => console.log(result), err => { console.log(err.message); process.exitCode = 1; });
+    const wanted = JSON.parse(options);
+    (wanted.area ? changeArea(dir, wanted) : buildProject(dir, wanted)).then(result => console.log(result), err => { console.log(err.message); process.exitCode = 1; });
 }

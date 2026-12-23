@@ -109,7 +109,7 @@ site.use(requireAuth);
 const canSee = '(? OR id IN (SELECT project_id FROM project_members WHERE user_id = ?))';
 site.get('/projects', async (req, res) => {
     const rows = await db.all(`SELECT * FROM projects WHERE archived = 0 AND ${canSee} ORDER BY name COLLATE NOCASE`, isAdmin(req.user), req.user.id);
-    res.json(rows.map(p => ({ slug: p.slug, name: p.name, icon: p.icon, lat: p.lat, lng: p.lng, radius: p.radius, status: p.status, statusDetail: p.status_detail })));
+    res.json(rows.map(p => ({ slug: p.slug, name: p.name, icon: p.icon, marker: p.marker, lat: p.lat, lng: p.lng, radius: p.radius, status: p.status, statusDetail: p.status_detail })));
 });
 
 const RESERVED = new Set(['api', 'assets', 'data', 'vendor']);
@@ -122,11 +122,22 @@ async function newSlug(name) {
     }
 }
 
-site.post('/projects', requireAdmin, async (req, res) => {
-    const name = text(req.body?.name, 80), lat = Number(req.body?.lat), lng = Number(req.body?.lng), radius = Math.round(Number(req.body?.radius));
-    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+function checkCircle(body) {
+    const lat = Number(body?.lat ?? NaN), lng = Number(body?.lng ?? NaN), radius = Math.round(Number(body?.radius));
     if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Refused(400, 'Choisissez le centre sur la carte');
     if (!(radius >= 100 && radius <= 3000)) throw new Refused(400, 'Le rayon doit être entre 100 et 3000 m');
+    return { lat, lng, radius };
+}
+async function theProject(req) {
+    const p = await db.get('SELECT * FROM projects WHERE slug = ? AND archived = 0', req.params.slug);
+    if (!p) throw new Refused(404, 'Projet introuvable');
+    return p;
+}
+
+site.post('/projects', requireAdmin, async (req, res) => {
+    const name = text(req.body?.name, 80);
+    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+    const { lat, lng, radius } = checkCircle(req.body);
     const slug = await newSlug(name);
     const { id } = await db.run('INSERT INTO projects (slug, name, marker, icon, lat, lng, radius) VALUES (?, ?, ?, ?, ?, ?, ?)',
         slug, name, text(req.body.marker, 80) || name, text(req.body.icon, 16) || '📌', lat, lng, radius);
@@ -140,6 +151,30 @@ site.post('/projects/:slug/build', requireAdmin, async (req, res) => { // retry 
     const { changes } = await db.run(`UPDATE projects SET status = 'building', status_detail = '' WHERE slug = ? AND status = 'error'`, req.params.slug);
     if (!changes) throw new Refused(409, 'Rien à relancer pour ce projet');
     queueBuild((await db.get('SELECT id FROM projects WHERE slug = ?', req.params.slug)).id);
+    res.json({ success: true });
+});
+
+site.put('/projects/:slug', requireAdmin, async (req, res) => { // its address stays the same, so that links still work
+    const p = await theProject(req), name = text(req.body?.name, 80);
+    if (!name) throw new Refused(400, 'Le nom est obligatoire');
+    await db.run('UPDATE projects SET name = ?, marker = ? WHERE id = ?', name, text(req.body.marker, 80) || name, p.id);
+    res.json({ success: true });
+});
+
+// The circle where parcels are loaded, and what it should not lose sight of
+const areaOf = p => p.area_radius ? { lat: p.area_lat, lng: p.area_lng, radius: p.area_radius } : { lat: p.lat, lng: p.lng, radius: p.radius };
+const parcelsInUse = async id => (await db.all(`SELECT parcel_id AS parcel FROM highlighted_parcels WHERE project_id = ? UNION SELECT parcel_id FROM parcel_notes WHERE project_id = ?
+    UNION SELECT substr(ref, 8) FROM messages WHERE project_id = ? AND ref LIKE 'parcel:%' UNION SELECT substr(ref, 8) FROM ratings WHERE project_id = ? AND ref LIKE 'parcel:%'`, id, id, id, id)).map(r => r.parcel);
+site.get('/projects/:slug/area', requireAdmin, async (req, res) => {
+    const p = await theProject(req);
+    const drawings = await db.all(`SELECT DISTINCT kind, color, points FROM drawings WHERE project_id = ? AND hidden = 0 AND scenario_id IN (SELECT id FROM scenarios WHERE archived = 0)`, p.id);
+    res.json({ ...areaOf(p), chosen: !!p.area_radius, parcels: await parcelsInUse(p.id), drawings: drawings.map(d => ({ ...d, points: JSON.parse(d.points) })) });
+});
+site.put('/projects/:slug/area', requireAdmin, async (req, res) => {
+    const p = await theProject(req), area = checkCircle(req.body);
+    const { changes } = await db.run(`UPDATE projects SET status = 'updating' WHERE id = ? AND status = 'ready'`, p.id);
+    if (!changes) throw new Refused(409, 'Ce projet est déjà en cours de préparation');
+    inTurn(() => changeArea(p.id, area));
     res.json({ success: true });
 });
 
@@ -362,31 +397,41 @@ change('delete', '/scenarios/:id', async req => {
     await db.run('UPDATE scenarios SET archived = 1 WHERE id = ?', scenario.id);
 });
 
-// ---------- downloading the map data of new projects, one at a time ----------
+// ---------- downloading the map data of projects, one at a time ----------
 let builds = Promise.resolve();
-function queueBuild(id) {
-    builds = builds.then(() => build(id)).catch(err => console.error('[BUILD]', err));
+const inTurn = job => { builds = builds.then(job).catch(err => console.error('[BUILD]', err)); };
+const queueBuild = id => inTurn(() => build(id));
+// Runs project-data.js in a separate process: it is heavy and may run out of memory
+function prepare(p, options, onLine = () => {}) {
+    return new Promise(resolve => {
+        let last = '';
+        const child = spawn(process.execPath, ['--max-old-space-size=700', path.join(__dirname, 'project-data.js'), path.join(DATA, p.slug), JSON.stringify(options)]);
+        child.stdout.on('data', chunk => chunk.toString().split('\n').filter(Boolean).forEach(line => {
+            console.log(`[BUILD ${p.slug}] ${line}`);
+            last = line;
+            onLine(line);
+        }));
+        child.stderr.on('data', chunk => console.error(`[BUILD ${p.slug}] ${chunk}`));
+        child.on('error', err => resolve({ code: 1, last: err.message }));
+        child.on('close', code => resolve({ code, last }));
+    }).catch(err => ({ code: 1, last: err.message }));
 }
 async function build(id) {
     const p = await db.get('SELECT * FROM projects WHERE id = ?', id);
     const setStatus = (status, detail) => db.run('UPDATE projects SET status = ?, status_detail = ? WHERE id = ?', status, detail, id);
     let progress = Promise.resolve(); // status updates, kept in order
-    const { code, last } = await new Promise(resolve => { // separate process: it is heavy and may run out of memory
-        let last = '';
-        const child = spawn(process.execPath, ['--max-old-space-size=700', path.join(__dirname, 'project-data.js'), path.join(DATA, p.slug),
-            JSON.stringify({ lat: p.lat, lng: p.lng, radius: p.radius })]);
-        const onOutput = chunk => chunk.toString().split('\n').filter(Boolean).forEach(line => {
-            console.log(`[BUILD ${p.slug}] ${line}`);
-            last = line;
-            progress = progress.then(() => setStatus('building', line)).catch(() => {});
-        });
-        child.stdout.on('data', onOutput);
-        child.stderr.on('data', chunk => console.error(`[BUILD ${p.slug}] ${chunk}`));
-        child.on('error', err => resolve({ code: 1, last: err.message }));
-        child.on('close', code => resolve({ code, last }));
-    });
+    const { code, last } = await prepare(p, { lat: p.lat, lng: p.lng, radius: p.radius }, line => { progress = progress.then(() => setStatus('building', line)).catch(() => {}); });
     await progress;
     await setStatus(code === 0 ? 'ready' : 'error', code === 0 ? last : last || 'Arrêt inattendu');
+}
+// The project stays usable meanwhile, and keeps its parcels if this fails
+const UNCHANGED = 'La zone n’a pas changé : ';
+async function changeArea(id, area) {
+    const p = await db.get('SELECT * FROM projects WHERE id = ?', id);
+    const { code, last } = await prepare(p, { area, loaded: areaOf(p), keep: await parcelsInUse(id) });
+    const before = p.status_detail.split(' · ').filter(part => !part.startsWith(UNCHANGED));
+    if (code !== 0) return db.run(`UPDATE projects SET status = 'ready', status_detail = ? WHERE id = ?`, [UNCHANGED + (last || 'arrêt inattendu'), ...before].join(' · '), id);
+    await db.run(`UPDATE projects SET status = 'ready', status_detail = ?, area_lat = ?, area_lng = ?, area_radius = ? WHERE id = ?`, [last, ...before.slice(1)].join(' · '), area.lat, area.lng, area.radius, id);
 }
 
 // ---------- addresses ----------
@@ -429,5 +474,6 @@ app.use((err, req, res, next) => {
         await db.run(`INSERT INTO users (id, username, password) VALUES (1, 'admin', ?)`, await bcrypt.hash(process.env.DEFAULT_ADMIN_PASSWORD, 10));
     }
     for (const { id } of await db.all(`SELECT id FROM projects WHERE status = 'building'`)) queueBuild(id); // interrupted by a restart
+    await db.run(`UPDATE projects SET status = 'ready' WHERE status = 'updating'`); // same: its parcels have not changed
     app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
 })().catch(err => { console.error(err.message); process.exit(1); });
