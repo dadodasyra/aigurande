@@ -23,7 +23,7 @@ healthy() {
     for i in $(seq 20); do
         sleep 0.5
         if curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null \
-            && { curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null || curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/lines" 2>/dev/null; }; then return 0; fi
+            && curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/health" 2>/dev/null; then return 0; fi
     done
     return 1
 }
@@ -31,7 +31,7 @@ healthy() {
 main() {
     local app sha extra previous drift
     read -r app sha extra <<<"${SSH_ORIGINAL_COMMAND:-$*}"
-    case "$app" in aigurande|heissenstein) ;; *) fail "unknown app" ;; esac
+    case "$app" in cadastre) ;; *) fail "unknown app" ;; esac
     [[ "$sha" =~ ^[0-9a-f]{40}$ && -z "$extra" ]] || fail "expected: <app> <commit sha>"
 
     exec 9>"${LOCKS:-/run/lock}/deploy-$app.lock"

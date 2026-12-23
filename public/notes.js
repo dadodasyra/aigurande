@@ -13,8 +13,8 @@ function loadNotes(parcelId) {
         try {
             let data = JSON.parse(cachedPublic);
             let dateStr = formatCommentDate(data.updated_at);
-            let authorStr = data.username ? ` par <strong>${data.username}</strong>` : '';
-            publicDisplay.innerHTML = `<p style="white-space: pre-wrap; margin:0 0 10px 0; color:#555;">${data.content}</p>
+            let authorStr = data.username ? ` par <strong>${escapeHtml(data.username)}</strong>` : '';
+            publicDisplay.innerHTML = `<p style="white-space: pre-wrap; margin:0 0 10px 0; color:#555;">${escapeHtml(data.content)}</p>
                                  <small style="color: gray;">Modifié${authorStr} le ${dateStr}</small>
                                  <br><small style="color:#d40000; font-style:italic;">(Actualisation serveur...)</small>`;
             publicInput.value = data.content;
@@ -37,8 +37,8 @@ function loadNotes(parcelId) {
             if (data.content) {
                 appStorage.setItem('publicNote_' + parcelId, JSON.stringify(data));
                 let dateStr = formatCommentDate(data.updated_at);
-                let authorStr = data.username ? ` par <strong>${data.username}</strong>` : '';
-                publicDisplay.innerHTML = `<p style="white-space: pre-wrap; margin:0 0 10px 0;">${data.content}</p>
+                let authorStr = data.username ? ` par <strong>${escapeHtml(data.username)}</strong>` : '';
+                publicDisplay.innerHTML = `<p style="white-space: pre-wrap; margin:0 0 10px 0;">${escapeHtml(data.content)}</p>
                                      <small style="color: gray;">Modifié${authorStr} le ${dateStr}</small>`;
                 publicInput.value = data.content;
             } else {
@@ -96,7 +96,7 @@ function displayIndividualNotes(notes, parcelId, list) {
         let isMyNote = (currentUser === note.username);
         let actionHTML = '';
         if (token && currentUser === note.username) {
-            actionHTML = ` <button class="icon-btn" style="color:#0078d4;" onclick="editIndividualNote(${note.id}, '${note.content.replace(/'/g, "\\'")}')">✏️</button>
+            actionHTML = ` <button class="icon-btn" style="color:#0078d4;" onclick="editIndividualNote(${note.id}, ${jsArg(note.content)})">✏️</button>
                            <button class="icon-btn" style="color:red;" onclick="deleteIndividualNote(${note.id})">🗑️</button>`;
         } else if (token && currentUser === 'admin') {
             actionHTML = ` <button class="icon-btn" style="color:red;" onclick="deleteIndividualNote(${note.id})">🗑️</button>`;
@@ -104,7 +104,7 @@ function displayIndividualNotes(notes, parcelId, list) {
 
         const el = document.createElement('div');
         el.className = 'note';
-        el.innerHTML = `<strong>${note.username}</strong> (${formatCommentDate(note.created_at)})${actionHTML}: <br> <span id="note-text-${note.id}">${note.content}</span>`;
+        el.innerHTML = `<strong>${escapeHtml(note.username)}</strong> (${formatCommentDate(note.created_at)})${actionHTML}: <br> <span id="note-text-${note.id}">${escapeHtml(note.content)}</span>`;
         list.appendChild(el);
     });
 
@@ -118,7 +118,7 @@ function displayOfflineQueuedNotes(parcelId, container) {
     offlineForThis.forEach(note => {
         const el = document.createElement('div');
         el.className = 'note';
-        el.innerHTML = `<strong>${note.username}</strong> <span class="offline-badge">Attente Synchronisation (Hors ligne)</span>: <br> <span>${note.content}</span>`;
+        el.innerHTML = `<strong>${escapeHtml(note.username)}</strong> <span class="offline-badge">Attente Synchronisation (Hors ligne)</span>: <br> <span>${escapeHtml(note.content)}</span>`;
         container.appendChild(el);
     });
 }

@@ -1,12 +1,11 @@
-// Vue 3D du camp (three.js), chargée à la demande depuis app.js.
-// Données pré-calculées depuis l'export topoexport.com (IGN RGE Alti, BD TOPO, PCI, LiDAR HD, satellite) :
-//   assets/3d/meta.json, terrain.bin (hauteurs uint16), satellite.jpg, vectors.json
+// Vue 3D d'un projet (three.js), chargée à la demande depuis app.js.
+// Données préparées par project-data.js (ou, pour Heissenstein, par scripts/topoexport) :
+//   data/<projet>/3d/meta.json, terrain.bin (hauteurs uint16), satellite.jpg, vectors.json
 // + données de l'application : cadastre, parcelles en violet, pentes, lieux-dits, tracés, zones.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const BASE = window.BASE_PATH || '';
-const DIR = BASE + '/assets/3d/';
+const DIR = '/api/data/3d/';
 const TEX = 2048;
 
 const store = {
@@ -43,14 +42,14 @@ export async function open3D() {
             <label>Relief ×<b class="v3d-exag-val"></b>
                 <input type="range" min="1" max="3" step="0.1" data-k="exag">
             </label>
-            <button class="btn btn-small v3d-recenter">Recentrer sur le camp</button>
+            <button class="btn btn-small v3d-recenter">Recentrer</button>
             <div class="v3d-zone">
                 <button class="btn btn-small v3d-zone-btn">📐 Dessiner une zone</button>
                 <div class="v3d-help">Touchez le terrain pour placer les points, puis « Enregistrer » dans le panneau Dessin de zone.</div>
             </div>
             <div class="v3d-help">Touchez un élément (bâtiment, arbre, zone, parcelle…) pour afficher ses infos.</div>
             <div class="v3d-help">1 doigt / clic : tourner · 2 doigts / molette : zoom · clic droit / 2 doigts : déplacer</div>
-            <div class="v3d-credit">IGN RGE Alti, BD TOPO, PCI, LiDAR HD — topoexport.com</div>
+            <div class="v3d-credit"></div>
         </div>`;
     document.body.appendChild(root);
     const loading = root.querySelector('.v3d-loading');
@@ -67,25 +66,25 @@ export async function open3D() {
     }
 }
 
-const getJSON = url => fetch(url).then(r => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); });
-const getAPI = path => window.apiFetch(path).then(r => { if (!r.ok) throw new Error(path + ' ' + r.status); return r.json(); });
-const getImage = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(url)); i.src = url; });
+const getFile = path => window.apiFetch(path).then(r => { if (!r.ok) throw new Error(path + ' ' + r.status); return r; });
+const getAPI = path => getFile(path).then(r => r.json());
 const optional = p => p.catch(() => null);
 
 async function build(root) {
     let [meta, terrainBuf, sat, vec, cadastre, slopeMeta, slopeImg, lieux, lines, surfaces] = await Promise.all([
-        getJSON(DIR + 'meta.json'),
-        fetch(DIR + 'terrain.bin').then(r => { if (!r.ok) throw new Error('terrain ' + r.status); return r.arrayBuffer(); }),
-        getImage(DIR + 'satellite.jpg'),
-        getJSON(DIR + 'vectors.json'),
-        optional(getJSON(BASE + '/assets/cadastre_heissenstein_500m.json')),
-        optional(getJSON(BASE + '/assets/topo_pente_500m.json')),
-        optional(getImage(BASE + '/assets/topo_pente_500m_raw.png')),
+        getAPI(DIR + 'meta.json'),
+        getFile(DIR + 'terrain.bin').then(r => r.arrayBuffer()),
+        window.apiImage(DIR + 'satellite.jpg'),
+        getAPI(DIR + 'vectors.json'),
+        optional(getAPI('/api/data/cadastre.json')),
+        optional(getAPI('/api/data/slope.json')),
+        optional(window.apiImage('/api/data/slope.png')),
         optional(getAPI('/api/lieux')),
         optional(getAPI('/api/lines')),
         optional(getAPI('/api/surfaces')),
     ]);
 
+    root.querySelector('.v3d-credit').textContent = meta.source || '';
     const { half, n, step } = meta;
     const raw = new Uint16Array(terrainBuf);
     const H = new Float32Array(n * n);
@@ -99,6 +98,12 @@ async function build(root) {
     };
     const toLocal = (lat, lng) => [(lng - meta.lon0) * meta.mLon, (lat - meta.lat0) * meta.mLat];
     const inSquare = (x, y) => Math.abs(x) <= half && Math.abs(y) <= half;
+    // le cadastre peut couvrir des communes entières : ne garder que ce qui touche le carré
+    if (cadastre) cadastre.features = cadastre.features.filter(f => {
+        const c = f.geometry.coordinates.flat(f.geometry.type === 'Polygon' ? 1 : 2).map(p => toLocal(p[1], p[0]));
+        const xs = c.map(p => p[0]), ys = c.map(p => p[1]);
+        return Math.min(...xs) <= half && Math.max(...xs) >= -half && Math.min(...ys) <= half && Math.max(...ys) >= -half;
+    });
 
     // ---------- settings ----------
     const opts = {
@@ -394,7 +399,7 @@ async function build(root) {
     scene.add(trees);
     const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3();
 
-    // ---------- markers (camp + lieux-dits) ----------
+    // ---------- markers (centre + lieux-dits) ----------
     const markers = new THREE.Group();
     scene.add(markers);
     function labelSprite(text, icon, color) {
@@ -423,7 +428,7 @@ async function build(root) {
         markers.add(s, stem);
         markerList.push({ s, stem, x, y, lift });
     }
-    addMarker(0, 0, 'Camp Scout du Heissenstein', '⛺', '#c0392b', 40, { kind: 'camp' });
+    addMarker(0, 0, project.marker, project.icon, '#c0392b', 40, { kind: 'centre' });
     const userMarkers = new THREE.Group();
     (lieux || []).filter(l => !l.is_hidden).forEach(l => {
         const [x, y] = toLocal(l.lat, l.lng);
@@ -580,9 +585,9 @@ async function build(root) {
         } else if (pk && pk.kind === 'lieu') {
             const l = pk.l; [gx, gy] = toLocal(l.lat, l.lng);
             sections.push(`<div class="v3d-sec"><b>${esc(l.icon || '📌')} ${esc(l.title)}</b>${l.description ? `<div>${esc(l.description)}</div>` : ''}<div class="v3d-src">${esc(l.username || '')} ${fmtDate(l.created_at)}</div>${act('Voir sur la carte', () => { close3D(); window.focusCatalogLieu && window.focusCatalogLieu(l.id); })}</div>`);
-        } else if (pk && pk.kind === 'camp') {
+        } else if (pk && pk.kind === 'centre') {
             gx = 0; gy = 0;
-            sections.push(`<div class="v3d-sec"><b>⛺ Camp Scout du Heissenstein</b><div>48,35167 N · 7,39731 E</div></div>`);
+            sections.push(`<div class="v3d-sec"><b>${esc(project.icon)} ${esc(project.marker)}</b></div>`);
         }
 
         // ce qu'il y a au sol à cet endroit
@@ -604,7 +609,7 @@ async function build(root) {
         const parcel = cadLocal.find(c => c.polys.some(r => inPoly(gx, gy, r)));
         if (parcel) {
             const f = parcel.f, hl = window.isHighlightedParcelId && window.isHighlightedParcelId(f.id);
-            sections.push(`<div class="v3d-sec"><b>${hl ? '🟪 ' : ''}Parcelle ${esc(String(f.id).slice(-4))}</b><div>${f.properties.contenance ? fmtArea(f.properties.contenance) : ''}</div>${act('Fiche de la parcelle', () => { if (typeof openPanel === 'function') openPanel(f); })}</div>`);
+            sections.push(`<div class="v3d-sec"><b>${hl ? '🟪 ' : ''}Parcelle ${esc(window.shortParcelId(f.id))}</b><div>${f.properties.contenance ? fmtArea(f.properties.contenance) : ''}</div>${act('Fiche de la parcelle', () => { if (typeof openPanel === 'function') openPanel(f); })}</div>`);
         }
         if (inSquare(gx, gy)) {
             const z = meta.zBase + groundAt(gx, gy);

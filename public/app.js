@@ -1,25 +1,28 @@
-window.appStorage = (function () {
-    const P = 'heissenstein:';
-    return {
-        getItem: k => localStorage.getItem(P + k),
-        setItem: (k, v) => localStorage.setItem(P + k, v),
-        removeItem: k => localStorage.removeItem(P + k)
-    };
-})();
-window.BASE_PATH = window.location.pathname.replace(/\/[^\/]*$/, "");
+// The map of one project, at /<project>/. What differs between projects comes from GET /api/project.
+let project = null; // { slug, name, marker, icon, lat, lng, zoom, status, layers, highlighted, canManage }
 
-// Every /api call goes through here: adds the base path and the login token
-window.apiFetch = function(path, options = {}) {
-    const headers = { ...options.headers };
-    if (token) headers['Authorization'] = 'Bearer ' + token;
-    return fetch(window.BASE_PATH + path, { ...options, headers });
+// Browser storage of this project (all the projects share the same domain)
+const PROJECT_SLUG = window.BASE_PATH.split('/').pop();
+window.appStorage = {
+    getItem: key => localStorage.getItem(PROJECT_SLUG + ':' + key),
+    setItem: (key, value) => localStorage.setItem(PROJECT_SLUG + ':' + key, value),
+    removeItem: key => localStorage.removeItem(PROJECT_SLUG + ':' + key)
+};
+
+// Image of the project's data: needs the login token, which a plain <img src> can't send
+window.apiImage = async function(path) {
+    const res = await apiFetch(path);
+    if (!res.ok) throw new Error(path + ' ' + res.status);
+    const img = new Image();
+    img.src = URL.createObjectURL(await res.blob());
+    await img.decode();
+    URL.revokeObjectURL(img.src);
+    return img;
 };
 
 let map;
 let geojsonLayer;
 let currentParcelId = null;
-let token = appStorage.getItem('token') || null;
-let currentUser = appStorage.getItem('username') || null;
 
 // Initialization array for offline Notes
 let offlineNotesQueue = JSON.parse(appStorage.getItem('offlineNotes') || '[]');
@@ -69,17 +72,19 @@ if (urlParams.has('hidden')) {
 }
 
 //currently as 08/04/2026 it's 232 247m² so 23,22ha sur 30 parcelles
-// Parcelles en violet : Nothalten (67337) section 13 (0072 = parcelle du camp) + section 12 n°0004/0005
-const highlightedParcelIds = new Set([
-    ...['0047', '0072', '0061', '0060', '0059', '0058', '0055', '0056', '0057', '0054', '0053', '0052', '0051', '0050', '0049'].map(n => '6733700013' + n),
-    '67337000120004', '67337000120005' // section 12
-]);
+// Parcelles en violet, choisies par projet (bouton 🟪 de la fiche d'une parcelle)
+const highlightedParcelIds = new Set();
 
 function isHighlightedParcelId(parcelId) {
-    if (!parcelId) return false;
-    const id = String(parcelId);
-    return highlightedParcelIds.has(id);
+    return highlightedParcelIds.has(String(parcelId));
 }
+
+// Section en lettres : « C0516 ». En Alsace-Moselle les sections sont des nombres, qui se
+// confondraient avec le numéro de la parcelle : les 4 derniers chiffres seulement.
+window.shortParcelId = function(parcelId) {
+    const id = String(parcelId), section = id.slice(-6, -4).replace(/^0/, ''), number = id.slice(-4);
+    return /[A-Z]/.test(section) ? section + number : number;
+};
 
 function formatTime(dateStr) {
     if (!dateStr) return '';
@@ -133,7 +138,6 @@ function clientLog(msg) {
 // Initialize the Map
 function initMap() {
     clientLog('Initializing Map');
-    // Camp Scout du Heissenstein (Nothalten 67680) -> 48.3516708, 7.3973128
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors' });
     const ign = L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { maxZoom: 21, maxNativeZoom: 19, attribution: '© IGN' });
@@ -145,7 +149,7 @@ function initMap() {
         attributionControl: false,
         maxZoom: 21,
         layers: [osm] // Couche par défaut
-    }).setView([48.3516708, 7.3973128], 16);
+    }).setView([project.lat, project.lng], project.zoom);
 
     function updateZoomScale(e) {
         if (!map) return;
@@ -206,8 +210,8 @@ function initMap() {
     L.control.scale({ imperial: false }).addTo(map);
 
     // Add Center Marker
-    L.marker([48.3516708, 7.3973128]).addTo(map)
-        .bindPopup("Camp Scout du Heissenstein");
+    L.marker([project.lat, project.lng]).addTo(map)
+        .bindPopup(escapeHtml(project.icon + ' ' + project.marker));
 
     // Zoom control top left
     L.control.zoom({ position: 'topleft' }).addTo(map);
@@ -223,13 +227,12 @@ function initMap() {
             return c;
         }
     });
-    map.addControl(new View3DControl());
+    if (project.layers.terrain) map.addControl(new View3DControl());
 
-    // Topographie (courbes de niveau)
-    loadTopoLayer();
+    if (project.layers.slope) loadTopoLayer();
 
     // Load GeoJSON
-    fetch(window.BASE_PATH + '/assets/cadastre_heissenstein_500m.json') //Parcels < 500 m from the camp point, from https://cadastre.data.gouv.fr/data/etalab-cadastre/latest/geojson/communes/67/{67337,67051}/cadastre-{code}-parcelles.json.gz (Nothalten + Blienschwiller)
+    apiFetch('/api/data/cadastre.json')
         .then(response => response.json())
         .then(data => {
             geojsonLayer = L.geoJSON(data, {
@@ -272,10 +275,8 @@ function onEachFeature(feature, layer) {
 }
 
 function openPanel(feature) {
-    if (!token) { openLogin(); return; }
     currentParcelId = feature.id;
-    const shortId = String(currentParcelId).slice(-4);
-    document.getElementById('panel-title').innerText = `Parcelle ${shortId}`;
+    document.getElementById('panel-title').innerText = `Parcelle ${shortParcelId(currentParcelId)}`;
 
     // Display properties
     const createdRaw = feature.properties.created;
@@ -305,7 +306,10 @@ function openPanel(feature) {
                 <span><strong>Surface :</strong> ${surfaceM2} (${surfaceHa})</span>
                 <button class="btn btn-small" onclick="toggleMoreInfo()" id="toggle-info-btn">Voir plus ↓</button>
             </div>
-            <button class="btn icon-btn" style="padding:0px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="copyShareLink('parcel', '${currentParcelId}', this)" title="Copier le lien">🔗</button>
+            <div style="display:flex; gap:4px;">
+                ${project.canManage ? `<button class="btn icon-btn${isHighlightedParcelId(currentParcelId) ? ' active-mode' : ''}" style="padding:0px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="toggleHighlight(this)" title="Mettre en violet ou non">🟪</button>` : ''}
+                <button class="btn icon-btn" style="padding:0px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="copyShareLink('parcel', '${currentParcelId}', this)" title="Copier le lien">🔗</button>
+            </div>
         </div>
         <ul id="parcel-more-info" style="display:none; margin-top:10px; padding-left: 20px; font-size:14px;">${otherPropsHTML}</ul>
         <div id="parcel-rating-container" style="display:flex; align-items:center; gap:5px;">
@@ -321,6 +325,21 @@ function openPanel(feature) {
     document.getElementById('panel').classList.add('open');
     updateAuthUI();
 }
+
+// Adds the open parcel to the violet ones, or removes it
+window.toggleHighlight = async function(button) {
+    const id = String(currentParcelId), on = !highlightedParcelIds.has(id);
+    const res = await apiFetch(`/api/highlights/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on })
+    }).catch(() => null);
+    if (!res || !res.ok) { customConfirm('Impossible de changer la couleur de la parcelle.', () => {}); return; }
+    if (on) highlightedParcelIds.add(id); else highlightedParcelIds.delete(id);
+    button.classList.toggle('active-mode', on);
+    geojsonLayer.resetStyle();
+    renderLegend();
+};
 
 function closePanel() {
     document.getElementById('panel').classList.remove('open');
@@ -492,8 +511,7 @@ window.customConfirm = function(message, callback) {
 let currentCommentsEntityRef = null;
 
 window.makeEntityRef = function(entityType, id) {
-    const prefix = entityType === 'lieu' ? 'lieu' : 'line';
-    return `${prefix}:${id}`;
+    return `${entityType}:${id}`; // line, lieu or surface
 }
 
 window.openCommentsModal = function(entityType, id, label) {
@@ -591,13 +609,6 @@ function loadComments(entityRef) {
         })
         .then(comments => {
             const list = document.getElementById('comments-list');
-            const escapeHtml = (value) => String(value || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-
             if (!comments || comments.length === 0) {
                 list.innerHTML = '<p style="margin:0; color:#666; font-size:13px;">Aucun commentaire.</p>';
                 return;
@@ -609,11 +620,10 @@ function loadComments(entityRef) {
                 html += `<div style="background:#fff; border:1px solid #eee; border-radius:6px; padding:8px; margin-bottom:6px;">`;
                 html += `<div style="font-size:13px; margin-bottom:4px;">${renderedContent}</div>`;
                 html += `<div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#666;">`;
-                html += `<span>${item.username || 'Inconnu'} - ${formatCommentDate(item.created_at)}</span>`;
+                html += `<span>${escapeHtml(item.username || 'Inconnu')} - ${formatCommentDate(item.created_at)}</span>`;
                 if (token && (currentUser === 'admin' || currentUser === item.username)) {
-                    const safeContent = String(item.content || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n');
                     html += `<div style="display:flex; gap:4px;">`;
-                    html += `<button class="btn btn-small" onclick="editComment('${item.id}','${safeContent}')">✏️</button>`;
+                    html += `<button class="btn btn-small" onclick="editComment('${item.id}',${jsArg(item.content)})">✏️</button>`;
                     html += `<button class="btn btn-small" style="color:#b40000;" onclick="deleteComment('${item.id}')">🗑️</button>`;
                     html += `</div>`;
                 }
@@ -669,11 +679,16 @@ window.addEventListener('touchend', stopResize);
 window.addEventListener('touchmove', (e) => resizePanel(e.touches[0].clientY));
 
 // Map events
-window.onload = () => {
-    initMap();
+window.onload = async () => {
     updateAuthUI();
-    if (token) checkSession(); else openLogin();
-    syncOfflineNotes(); // Force synchronisation au chargement de la page
+    if (!token) { openLogin(); return; }
+    if (!await loadProject()) return;
+    initMap();
+    // Send what was drawn or written offline, including during an earlier visit
+    syncOfflineNotes();
+    syncOfflineRatings();
+    syncOfflineLines();
+    syncOfflineSurfaces();
 
     map.on('locationfound', onLocationFound);
     map.on('locationerror', (e) => {
@@ -686,6 +701,34 @@ window.onload = () => {
     // Gérer les liens de partage
     handleShareLink();
 };
+
+// Reads the project's settings. Returns false when there is no map to show, after saying why.
+async function loadProject() {
+    const overlay = document.getElementById('loading-overlay');
+    const say = (text, waiting) => {
+        document.getElementById('loading-text').innerText = text;
+        overlay.querySelector('.spinner').style.display = waiting ? 'block' : 'none';
+        overlay.style.display = 'flex';
+    };
+    for (;;) {
+        const res = await apiFetch('/api/project').catch(() => null);
+        if (res && res.status === 401) { sessionExpired(); return false; }
+        if (!res || !res.ok) {
+            say(res ? (await res.json()).error : 'Serveur injoignable. Rechargez la page une fois connecté.', false);
+            return false;
+        }
+        project = await res.json();
+        document.title = project.name + ' – Cadastre';
+        // A new project is still being downloaded: wait for all of it, slopes and 3D included
+        if (project.status !== 'building') break;
+        say('Préparation de la carte… ' + project.statusDetail, true);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    if (!project.layers.cadastre) { say('La carte n’a pas pu être préparée : ' + project.statusDetail, false); return false; }
+    project.highlighted.forEach(id => highlightedParcelIds.add(id));
+    overlay.style.display = 'none';
+    return true;
+}
 
 window.copyShareLink = function(type, id, btnElement) {
     const url = new URL(window.location.href);
@@ -765,6 +808,7 @@ window.handleShareLink = function() {
 };
 
 window.addEventListener('online', () => {
+    if (!project) return;
     syncOfflineNotes();
     syncOfflineRatings();
     if (typeof syncOfflineLines === 'function') syncOfflineLines();
@@ -785,7 +829,7 @@ window.locateUser = function(e) {
 
 window.recenterMap = function(e) {
     if (e) e.preventDefault();
-    map.setView([48.3516708, 7.3973128], 16);
+    map.setView([project.lat, project.lng], project.zoom);
 }
 
 // Ratings logic
@@ -900,7 +944,7 @@ window.syncOfflineRatings = async function() {
 
 
 // Carte des pentes (topoexport, IGN RGE Alti 1 m) : dégradé continu vert (plat) -> jaune -> rouge (raide).
-// topo_pente_500m_raw.png = pente brute (gris = degrés x degScale, 1 m/pixel, 500 m autour du camp),
+// slope.png = pente brute (gris = degrés x degScale, 1 m/pixel, autour du centre),
 // colorée dans le navigateur pour que le curseur de la légende puisse changer le seuil "rouge".
 function slopeHsl(t) {
     return [120 * (1 - t), 0.85, 0.40 + 0.08 * Math.sin(Math.PI * t)];
@@ -922,15 +966,8 @@ function loadTopoLayer() {
 
     const SLIDER_MIN = 5, SLIDER_MAX = 45, OPACITY = 0.6;
 
-    fetch(window.BASE_PATH + '/assets/topo_pente_500m.json')
-        .then(r => r.json())
-        .then(meta => new Promise((resolve, reject) => {
-            const img = new Image();
-            img.onload = () => resolve({ meta, img });
-            img.onerror = reject;
-            img.src = window.BASE_PATH + '/assets/topo_pente_500m_raw.png';
-        }))
-        .then(({ meta, img }) => {
+    Promise.all([apiFetch('/api/data/slope.json').then(r => r.json()), apiImage('/api/data/slope.png')])
+        .then(([meta, img]) => {
             const w = img.naturalWidth, h = img.naturalHeight;
             const canvas = document.createElement('canvas');
             canvas.width = w; canvas.height = h;
@@ -1024,9 +1061,8 @@ function loadTopoLayer() {
 }
 
 
-// Vue 3D : three.js + données de l'export topoexport (voir view3d.js), chargée seulement à l'ouverture
+// Vue 3D : three.js (voir view3d.js), chargée seulement à l'ouverture
 window.open3DView = function () {
-    if (!token) { openLogin(); return; }
     import(window.BASE_PATH + '/view3d.js')
         .then(m => m.open3D())
         .catch(err => { console.error('3D view failed to load', err); });

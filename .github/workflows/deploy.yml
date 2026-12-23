@@ -1,10 +1,10 @@
 name: Check and deploy
 
-# Pushing to a branch deploys its app: master -> aigurande, heissenstein -> heissenstein.
-# Pull requests are only checked. Where to deploy is in the repository secrets (see AGENTS.md).
+# Pushing to master deploys the site. Pull requests are only checked.
+# Where to deploy is in the repository secrets (see AGENTS.md).
 on:
   push:
-    branches: [master, heissenstein]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -26,11 +26,11 @@ jobs:
 
   deploy:
     needs: check
-    if: github.event_name != 'pull_request' && (github.ref_name == 'master' || github.ref_name == 'heissenstein')
+    if: github.event_name != 'pull_request' && github.ref_name == 'master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: deploy-${{ github.ref_name }}
+      group: deploy
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -42,7 +42,6 @@ jobs:
           SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
           SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
           HOST_KEY: ${{ secrets.DEPLOY_SSH_HOST_KEY }}
-          APP: ${{ github.ref_name == 'master' && 'aigurande' || github.ref_name }}
         run: |
           umask 077
           printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key"
@@ -50,4 +49,4 @@ jobs:
           git bundle create --quiet "$RUNNER_TEMP/app.bundle" HEAD
           ssh -T -i "$RUNNER_TEMP/key" -p "$SSH_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
             -o HostKeyAlias=server -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes \
-            "root@$SSH_HOST" "$APP $GITHUB_SHA" < "$RUNNER_TEMP/app.bundle"
+            "root@$SSH_HOST" "cadastre $GITHUB_SHA" < "$RUNNER_TEMP/app.bundle"

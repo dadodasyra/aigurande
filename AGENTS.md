@@ -1,37 +1,49 @@
-# AI Agent Instructions for Aigurande Cadastre
+# AI Agent Instructions for Cadastre
 
 ## Big Picture Architecture
-This is a mobile-first, offline-capable mapping application. 
-- **Frontend**: Vanilla HTML/JS/CSS using Leaflet.js. There are no build steps or frontend frameworks (No React/Vue/Webpack). Global state and map initialization live in `public/app.js`. Domain logic is split into `public/drawing.js` (network lines and points of interest/lieux-dits), `public/notes.js` (parcel notes), and `public/auth.js`.
-- **Backend**: A single-file Express.js monolith (`server.js`) connected to a local SQLite database (`database.sqlite`). 
-- **Data Flow**: Base parcel geometry is loaded statically on the client from a GeoJSON file in `/assets/` (`merged_crozon_aigurande_pdb.json` on `master`, `cadastre_heissenstein_500m.json` on `heissenstein`). User-generated content (notes, lines, lieux-dits) routes through JSON fetches to `/api/*` endpoints.
+One mobile-first, offline-tolerant website with several maps, called projects (Aigurande, Heissenstein, and any other created from the site).
+- **Frontend**: Vanilla HTML/JS/CSS using Leaflet.js. There are no build steps or frontend frameworks (No React/Vue/Webpack). Two pages share `public/common.js` (session, `apiFetch`, escaping):
+  - `home.html` + `home.js` at `/`: login, project list, project creation, accounts and access.
+  - `map.html` at `/<project>/`: global state and map in `app.js`, network lines, zones and lieux-dits in `drawing.js`, parcel notes in `notes.js`, 3D view in `view3d.js` (loaded on demand).
+- **Backend**: `server.js` (Express routes), `db.js` (SQLite schema and helpers) and `project-data.js`, a separate process that downloads the map data of a new project.
+- **Nothing is project-specific in the code.** Name, centre, marker and violet parcels are in the database; the cadastre, slopes and 3D files are in `data/<project>/`, which is not in git.
 
-## Branches and Deployment
-The same codebase serves two maps, one branch each:
+## Projects
+- Creating a project (admin, from the home page) inserts a row and queues `project-data.js`: Etalab cadastre within the radius, IGN relief, aerial photo, BD TOPO and LiDAR trees. It takes well under a minute. Outside of IGN's coverage there are no slopes and no 3D, and the map still works.
+- Existing files are kept: to rebuild one, delete it and run `node project-data.js data/<slug> '{"lat":..,"lng":..,"radius":..}'`.
+- Two projects have files made another way, so don't rebuild those: Heissenstein's slopes and 3D (`scripts/topoexport`) and Aigurande's cadastre (both whole communes).
+- "Retirer" only sets `archived`, nothing is erased.
 
-| Branch | App | Map |
-|---|---|---|
-| `master` | `aigurande` | Aigurande / Crozon |
-| `heissenstein` | `heissenstein` | Heissenstein scout camp: own cadastre and centre, plus the slope layer and the 3D view (`public/view3d.js`) |
+## Access
+- **Nothing can be read without logging in**: pages and scripts are public, but every `/api` route and every data file needs a token. Never put project data in `public/` or `assets/`.
+- The account called `admin` sees and manages everything. The others only reach the projects listed in `project_members`.
+- Project routes live on the `project` router (`/<slug>/api/...`), where `req.project` is already checked. **Every query there must filter on `project_id`.** `npm run check` tests that two projects don't see each other's data: extend it when you add a table.
 
-- **Pushing to a branch deploys it to production** (`.github/workflows/deploy.yml`): `npm run check`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
-- **Never edit files on the server.** Its app folders are git checkouts that only fast-forward, and a deploy fails if it finds local changes there. Change the code here and push. To undo a release, push a `git revert`.
-- A change meant for both maps goes on `master` first, then `git merge master` into `heissenstein`. Never merge `heissenstein` into `master`.
-- **Production setup**: one Node process per app under pm2 (named after the app), each with its own port, folder, `.env` and `database.sqlite`. An nginx on another machine serves each one under `/<app>/` and strips that prefix. The nginx config is not in this repo.
+## Deployment
+- **Pushing to `master` deploys to production** (`.github/workflows/deploy.yml`): `npm run check`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
+- **Never edit files on the server.** Its folder is a git checkout that only fast-forwards, and a deploy fails if it finds local changes there. Change the code here and push. To undo a release, push a `git revert`.
+- The deploy script that runs is the one of the release already in place, so a change to it applies from the *next* deploy.
+- **Production setup**: one Node process under pm2 (`cadastre`) with its own port, folder, `.env`, `database.sqlite` and `data/`. An nginx on another machine serves it under `/cadastre/`, strips that prefix, and redirects the two former addresses (`/aigurande/`, `/heissenstein/`). The nginx config is not in this repo.
 - A deploy copies the database to `backups/deploy/` first (last 10 kept), and rolls the code back if the app stops answering.
-- `.env` and `*.sqlite` exist only on each machine. **This repo is public**: never commit them, nor the server's address or domain. The CI reads where to deploy from the `DEPLOY_SSH_*` repository secrets.
-- Both apps are meant to be merged later into one site with several projects, so prefer changes that keep the two branches close.
+- `.env`, `*.sqlite` and `data/` exist only on each machine. **This repo is public**: never commit them, nor the server's address or domain. The CI reads where to deploy from the `DEPLOY_SSH_*` repository secrets.
+- The `heissenstein` branch is the former separate site. It is no longer deployed.
 
 ## Core Patterns & Conventions
 
 ### Sub-path URLs
-The app is served under `/<app>/`, not at the root of the domain. Every request must start with `window.BASE_PATH` (`fetch(window.BASE_PATH + '/api/lines')`), and links in the HTML must be relative. `npm run check` rejects absolute ones.
+The site is not at the root of its domain, and it doesn't know its own prefix. Call the API with `apiFetch('/api/...')`, which adds `window.BASE_PATH` and the login token (on a map page that is the project's own API). Links in the HTML must be relative. `npm run check` rejects absolute ones.
+
+### Browser storage
+All the projects share one origin. Use `appStorage` (keys prefixed with the project's slug) for anything about a project; only the session is common (`cadastre:*` in `common.js`).
+
+### Escaping
+Anything typed by a user goes through `escapeHtml()` before `innerHTML`, and through `jsArg()` in an inline handler: `onclick="edit(${jsArg(name)})"`.
 
 ### Offline-First Resilience
 Many features (notes, line drawing) implement offline caching. When network requests fail or `navigator.onLine` is false, data is pushed to `localStorage` (e.g., `offlineLinesQueue`, `offlineNotesQueue`). It automatically syncs back to the server when the `window.addEventListener('online')` event triggers. When building new entities, remember to implement this fallback.
 
 ### Global Scope for Modules
-Since there is no bundler, cross-file functions are attached directly to the global window object (e.g., `window.undoDrawPoint = function() {...}`) so they can be called from `index.html` inline handlers.
+Since there is no bundler, cross-file functions are attached directly to the global window object (e.g., `window.undoDrawPoint = function() {...}`) so they can be called from inline handlers.
 
 ### Custom Modals & Event Cleanup
 Avoid using native `alert()` or `prompt()`. Use `window.customConfirm`, `window.customPrompt`, or `window.customLieuPrompt` (defined in `app.js`). These custom modal functions recreate their action buttons on the fly using `oldBtn.cloneNode(true)` to safely strip legacy event listeners before appending new callbacks.
@@ -43,7 +55,7 @@ When rendering drawn lines, always group a visible thin polyline with an invisib
 Always force the `Europe/Paris` timezone when parsing and displaying dates on the client side using the shared `formatTime()` function in `app.js`.
 
 ## Critical Developer Workflows
-- **Database Modding**: `server.js` uses `.serialize()` and runs `CREATE TABLE IF NOT EXISTS` on boot. If altering existing schemas, you must use `ALTER TABLE` inside a safe callback (as seen with `public_notes.user_id` and `lieux_dits.icon`), since SQLite `ALTER` support is limited.
-- **Before pushing**: `npm run check` checks the syntax of every file, URLs and assets, then boots the server on an empty database and calls the API. It takes a few seconds.
+- **Database Modding**: the schema is in `db.js` and runs on every start (`CREATE TABLE IF NOT EXISTS`). To alter an existing table, add an `ALTER TABLE` after it, guarded by `PRAGMA table_info`.
+- **Before pushing**: `npm run check` checks the syntax of every file, URLs and assets, then boots the server on a new database and calls the API. It takes a few seconds.
 - **Running & Testing**: Copy `.env.example` to `.env`, run `npm ci`, then start the server with `npm start` (or `node server.js`). There is no hot-reloading for the backend unless `nodemon` is used manually. Frontend changes only require a hard browser refresh.
 

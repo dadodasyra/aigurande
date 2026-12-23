@@ -499,7 +499,8 @@ window.deleteCategory = function(type) {
                 renderLegend();
             }).catch(err => alert("Erreur lors de la suppression."));
         } else {
-            apiFetch(`/api/lines/category/${encodeURIComponent(type)}`, {
+            const isZone = type.startsWith('Zone: ');
+            apiFetch(isZone ? `/api/surfaces/category/${encodeURIComponent(type.slice(6))}` : `/api/lines/category/${encodeURIComponent(type)}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': 'Bearer ' + token }
             })
@@ -507,10 +508,11 @@ window.deleteCategory = function(type) {
             .then(data => {
                 if (data.success) {
                     let idsToDelete = linesByData.filter(i => i.data.type === type).map(i => i.data.id);
+                    const layers = isZone ? drawnSurfaces : drawnLayers;
                     idsToDelete.forEach(id => {
-                        if(drawnLayers[id]) {
-                            map.removeLayer(drawnLayers[id]);
-                            delete drawnLayers[id];
+                        if(layers[id]) {
+                            map.removeLayer(layers[id]);
+                            delete layers[id];
                         }
                     });
                     linesByData = linesByData.filter(i => i.data.type !== type);
@@ -617,7 +619,7 @@ window.renderLegend = function() {
             <div style="background:${group.bg}; border-radius:6px; padding:6px; margin-bottom:6px; border:1px solid #ddd;">
                 <div style="display:flex; align-items:center; justify-content:space-between;">
                     <label style="flex:1; font-weight:bold; margin-bottom:0;">
-                        <input type="checkbox" onchange="toggleCategoryGroup('${gKey}', '${group.types.join(',')}', this.checked)" ${allChecked ? 'checked' : ''}>
+                        <input type="checkbox" onchange="toggleCategoryGroup('${gKey}', ${jsArg(group.types.join(','))}, this.checked)" ${allChecked ? 'checked' : ''}>
                         ${group.icon} ${group.label}
                     </label>
                     <button class="btn btn-small" style="padding:2px 6px; font-size:12px; margin-left:8px;" onclick="toggleLegendGroup('${gKey}')">
@@ -635,7 +637,7 @@ window.renderLegend = function() {
 
                 if (type.startsWith('Lieux-dits')) {
                     let iconOnly = type.replace('Lieux-dits ', '');
-                    prefix = `<span style="display:inline-block; font-size:16px; margin-right:5px;">${iconOnly}</span>`;
+                    prefix = `<span style="display:inline-block; font-size:16px; margin-right:5px;">${escapeHtml(iconOnly)}</span>`;
 
                     // Extraire le nom
                     let lieuxOfType = linesByData.filter(i => i.data.type === type && i.data.lieuData).map(i => i.data.lieuData.title || '');
@@ -644,23 +646,23 @@ window.renderLegend = function() {
                     label = commonName;
 
                 } else if (type.startsWith('Zone: ')) {
-                    let colorExample = linesByData.find(i => i.data.type === type)?.data.color || '#000';
+                    let colorExample = escapeHtml(linesByData.find(i => i.data.type === type)?.data.color || '#000');
                     prefix = `<span style="display:inline-block; width:14px; height:14px; background-color:${colorExample}; margin-right:5px; opacity:0.6; border:1px solid ${colorExample}"></span>`;
                     label = type.replace('Zone: ', '');
                 } else {
-                    let colorExample = linesByData.find(i => i.data.type === type)?.data.color || '#000';
+                    let colorExample = escapeHtml(linesByData.find(i => i.data.type === type)?.data.color || '#000');
                     prefix = `<span style="display:inline-block; width:12px; height:3px; background-color:${colorExample}; margin-right:5px;"></span>`;
                 }
 
                 html += `
                     <div class="legend-item" style="margin-bottom:4px; padding:2px 0;">
                         <label style="flex:1;">
-                            <input type="checkbox" onchange="toggleCategory('${type}', this.checked)" ${!isTypeHidden ? 'checked' : ''}>
-                            ${prefix}${label}
+                            <input type="checkbox" onchange="toggleCategory(${jsArg(type)}, this.checked)" ${!isTypeHidden ? 'checked' : ''}>
+                            ${prefix}${escapeHtml(label)}
                         </label>
                 `;
                 if (token && currentUser) {
-                    html += `<button class="btn icon-btn" style="color:red; font-size:12px; padding:2px;" onclick="deleteCategory('${type}')" title="Supprimer tout">🗑️</button>`;
+                    html += `<button class="btn icon-btn" style="color:red; font-size:12px; padding:2px;" onclick="deleteCategory(${jsArg(type)})" title="Supprimer tout">🗑️</button>`;
                 }
                 html += `</div>`;
             });
@@ -717,8 +719,8 @@ function renderCatalog() {
                 .slice()
                 .sort((a, b) => Number(a.id) - Number(b.id));
 
-            const colorExample = items[0]?.color || '#000';
-            html += `<div class="catalog-group"><div class="catalog-group-title"><span style="display:inline-block; width:10px; height:10px; border-radius:50%; background:${colorExample}; margin-right:6px;"></span>${type}</div>`;
+            const colorExample = escapeHtml(items[0]?.color || '#000');
+            html += `<div class="catalog-group"><div class="catalog-group-title"><span style="display:inline-block; width:10px; height:10px; border-radius:50%; background:${colorExample}; margin-right:6px;"></span>${escapeHtml(type)}</div>`;
             items.forEach(line => {
                 html += `
                     <div class="catalog-item">
@@ -758,8 +760,8 @@ function renderCatalog() {
         let html = '';
         categories.forEach(cat => {
             const items = byCategory[cat].slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
-            const colorExample = items[0]?.color || '#000';
-            html += `<div class="catalog-group"><div class="catalog-group-title"><span style="display:inline-block; width:10px; height:10px; border-radius:50%; background:${colorExample}; margin-right:6px;"></span>${cat}</div>`;
+            const colorExample = escapeHtml(items[0]?.color || '#000');
+            html += `<div class="catalog-group"><div class="catalog-group-title"><span style="display:inline-block; width:10px; height:10px; border-radius:50%; background:${colorExample}; margin-right:6px;"></span>${escapeHtml(cat)}</div>`;
             items.forEach(surf => {
                 // compute rough area similar to renderSurfaceLocally (ha)
                 let coords = surf.coordinates || surf.coords || [];
@@ -820,11 +822,11 @@ function renderCatalog() {
             .slice()
             .sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'fr'));
 
-        html += `<div class="catalog-group"><div class="catalog-group-title">${icon}</div>`;
+        html += `<div class="catalog-group"><div class="catalog-group-title">${escapeHtml(icon)}</div>`;
         items.forEach(lieu => {
             html += `
                 <div class="catalog-item">
-                    <button class="catalog-main-btn" onclick="focusCatalogLieu('${lieu.id}')">${icon} ${lieu.title || 'Sans titre'}</button>
+                    <button class="catalog-main-btn" onclick="focusCatalogLieu('${lieu.id}')">${escapeHtml(icon)} ${escapeHtml(lieu.title || 'Sans titre')}</button>
                     <div class="catalog-actions">
                         <button class="btn btn-small" title="Modifier" onclick="editLieuDit('${lieu.id}')">✏️</button>
                         <button class="btn btn-small" title="Supprimer" style="color:#b40000;" onclick="deleteLieuDit('${lieu.id}')">🗑️</button>
@@ -1045,7 +1047,7 @@ window.renderLineLocally = function(lineData, options = {}) {
     // Visible polyline
     L.polyline(coords, {color: lineData.color, weight: 3}).addTo(group);
 
-    let popupContent = `<strong>Réseau : ${lineData.type}</strong><br>Distance : ${lineData.distance} m<br><small>Tracé par ${lineData.username || 'Inconnu'} le ${formatCommentDate(lineData.created_at)}</small>`;
+    let popupContent = `<strong>Réseau : ${escapeHtml(lineData.type)}</strong><br>Distance : ${escapeHtml(lineData.distance)} m<br><small>Tracé par ${escapeHtml(lineData.username || 'Inconnu')} le ${formatCommentDate(lineData.created_at)}</small>`;
     popupContent += `<div style="display:flex; justify-content:space-between; align-items:center; margin-top:5px;">`;
     popupContent += `<button class="btn btn-small" onclick="openCommentsModal('line','${lineData.id}','Ligne #${lineData.id}')">💬 Commentaires</button>`;
     
@@ -1310,7 +1312,7 @@ function renderLieuDit(lieu) {
     let iconChar = lieu.icon || '📌';
     let lieuIcon = L.divIcon({
         className: 'custom-div-icon',
-        html: `<div style='display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 24px; text-shadow: 1px 1px 2px #fff; margin: 0; padding: 0;'>${iconChar}</div>`,
+        html: `<div style='display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 24px; text-shadow: 1px 1px 2px #fff; margin: 0; padding: 0;'>${escapeHtml(iconChar)}</div>`,
         iconSize: [32, 32],
         iconAnchor: [16, 16],
         popupAnchor: [0, -16]
@@ -1331,7 +1333,7 @@ function renderLieuDit(lieu) {
 
 function bindLieuPopup(marker, lieu) {
     let iconChar = lieu.icon || '📌';
-    let popupContent = `<strong>${iconChar} ${lieu.title}</strong><br><em>${lieu.description || ''}</em><br><small>Ajouté par ${lieu.username || 'Inconnu'} le ${formatCommentDate(lieu.created_at)}</small>`;
+    let popupContent = `<strong>${escapeHtml(iconChar)} ${escapeHtml(lieu.title)}</strong><br><em>${escapeHtml(lieu.description || '')}</em><br><small>Ajouté par ${escapeHtml(lieu.username || 'Inconnu')} le ${formatCommentDate(lieu.created_at)}</small>`;
     popupContent += `<div style="display:flex; justify-content:space-between; align-items:center; margin-top:5px;">`;
     popupContent += `<button class="btn btn-small" onclick="openCommentsModal('lieu','${lieu.id}','Lieu-dit #${lieu.id}')">💬 Commentaires</button>`;
     popupContent += `<button class="btn icon-btn" style="padding:4px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="copyShareLink('lieu','${lieu.id}', this)" title="Copier le lien">🔗</button>`;
@@ -1502,7 +1504,7 @@ window.deleteLine = function(lineId) {
 }
 
 function bindLinePopup(layer, lineData) {
-    let popupContent = `<strong>Réseau : ${lineData.type}</strong><br>Distance : ${lineData.distance} m<br><small>Tracé par ${lineData.username || 'Inconnu'} le ${formatCommentDate(lineData.created_at)}</small>`;
+    let popupContent = `<strong>Réseau : ${escapeHtml(lineData.type)}</strong><br>Distance : ${escapeHtml(lineData.distance)} m<br><small>Tracé par ${escapeHtml(lineData.username || 'Inconnu')} le ${formatCommentDate(lineData.created_at)}</small>`;
     popupContent += `<div style="display:flex; justify-content:space-between; align-items:center; margin-top:5px;">`;
     popupContent += `<button class="btn btn-small" onclick="openCommentsModal('line','${lineData.id}','Ligne #${lineData.id}')">💬 Commentaires</button>`;
     popupContent += `<button class="btn icon-btn" style="padding:4px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="copyShareLink('line','${lineData.id}', this)" title="Copier le lien">🔗</button>`;
@@ -1568,7 +1570,7 @@ window.renderSurfaceLocally = function(surfaceData, options = {}) {
     const areaHa = (areaM2 / 10000);
     const areaHaStr = areaHa.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ha';
 
-    let popupContent = `<strong>Zone : ${cat}</strong><br>Nom : ${title}<br>Surface : ${areaHaStr} (${areaM2Str})<br><small>Tracé par ${surfaceData.username || 'Inconnu'} le ${formatCommentDate(surfaceData.created_at)}</small>`;
+    let popupContent = `<strong>Zone : ${escapeHtml(cat)}</strong><br>Nom : ${escapeHtml(title)}<br>Surface : ${areaHaStr} (${areaM2Str})<br><small>Tracé par ${escapeHtml(surfaceData.username || 'Inconnu')} le ${formatCommentDate(surfaceData.created_at)}</small>`;
     popupContent += `<div style="display:flex; justify-content:space-between; align-items:center; margin-top:5px;">`;
     popupContent += `<button class="btn btn-small" onclick="openCommentsModal('surface','${surfaceData.id}','Zone #${surfaceData.id}')">💬 Commentaires</button>`;
     popupContent += `<button class="btn icon-btn" style="padding:4px; margin:0; width:30px; height:30px; display:flex; align-items:center; justify-content:center;" onclick="copyShareLink('zone','${surfaceData.id}', this)" title="Copier le lien">🔗</button>`;
@@ -1612,7 +1614,7 @@ window.renderSurfaceLocally = function(surfaceData, options = {}) {
 
     let labelIcon = L.divIcon({
         className: 'surface-label-icon',
-        html: `<div style="position:absolute; left:0; top:0; transform: translate(-50%, -50%); pointer-events:none;"><div style="transition: transform 0.25s cubic-bezier(0,0,0.25,1); transform: rotate(${angle}deg) scale(var(--map-zoom-scale, 1)); transform-origin: center center; color: ${surfaceData.color || 'red'}; opacity: 0.8; font-weight: bold; text-shadow: 1px 1px 0px rgba(255,255,255,0.7), -1px -1px 0px rgba(255,255,255,0.7), 1px -1px 0px rgba(255,255,255,0.7), -1px 1px 0px rgba(255,255,255,0.7); font-size: 16px; filter: brightness(0.6); pointer-events: none; white-space: nowrap;">${title}</div></div>`,
+        html: `<div style="position:absolute; left:0; top:0; transform: translate(-50%, -50%); pointer-events:none;"><div style="transition: transform 0.25s cubic-bezier(0,0,0.25,1); transform: rotate(${angle}deg) scale(var(--map-zoom-scale, 1)); transform-origin: center center; color: ${escapeHtml(surfaceData.color || 'red')}; opacity: 0.8; font-weight: bold; text-shadow: 1px 1px 0px rgba(255,255,255,0.7), -1px -1px 0px rgba(255,255,255,0.7), 1px -1px 0px rgba(255,255,255,0.7), -1px 1px 0px rgba(255,255,255,0.7); font-size: 16px; filter: brightness(0.6); pointer-events: none; white-space: nowrap;">${escapeHtml(title)}</div></div>`,
         iconSize: [0, 0]
     });
     

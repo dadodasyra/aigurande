@@ -1,5 +1,6 @@
 .idea
 node_modules
 .env
-*.sqlite
-*.sqlite-journal
+*.sqlite*
+# map data of each project, downloaded by project-data.js
+/data/
