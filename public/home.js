@@ -33,7 +33,7 @@ const aerial = p => { // photo of the place, straight from IGN
     return 'https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&STYLES=&CRS=EPSG:4326&FORMAT=image/jpeg&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&WIDTH=640&HEIGHT=305'
         + `&BBOX=${[p.lat - dLat, p.lng - dLng, p.lat + dLat, p.lng + dLng].map(v => v.toFixed(6)).join()}`;
 };
-const statusText = p => p.status === 'building' ? 'Préparation : ' + (p.statusDetail || 'en attente…') : p.status === 'updating' ? 'Mise à jour de la zone de travail…' : p.status === 'error' ? 'Échec : ' + p.statusDetail : p.statusDetail.split(' · ')[0];
+const statusText = p => p.status === 'building' ? 'Préparation : ' + (p.statusDetail || 'en attente…') : p.status === 'updating' ? 'Mise à jour des parcelles…' : p.status === 'error' ? 'Échec : ' + p.statusDetail : p.statusDetail.split(' · ')[0];
 
 let refreshTimer = null;
 async function refreshProjects() {
@@ -55,7 +55,7 @@ byId('projects').addEventListener('click', e => {
     openMenu(button, [
         ...(p.status === 'error' ? [{ icon: 'retry', label: 'Relancer la préparation', run: () => api(`/projects/${p.slug}/build`, 'POST', {}).finally(refreshProjects) }] : []),
         { icon: 'edit', label: 'Renommer', run: () => rename(p) },
-        ...(p.status === 'ready' ? [{ icon: 'zone', label: 'Changer la zone de travail', run: () => openArea(p) }] : []),
+        ...(p.status === 'ready' ? [{ icon: 'zone', label: 'Ajouter ou retirer des parcelles', run: () => openArea(p) }] : []),
         { icon: 'eyeOff', label: 'Retirer de la liste', danger: true, run: () => archive(p) }
     ]);
 });
@@ -79,7 +79,7 @@ async function archive(p) {
 
 // ---------- creation, and change of the area where parcels are loaded ----------
 let pickMap = null, centre = null, shapes = null, symbol = '📌';
-let area = null; // the project whose area is being changed: { project, parcels, drawings, used, layers }
+let area = null; // the project whose parcels are being changed: { project, mode, parcels, drawings, used, layers }
 const form = byId('new-project');
 form.innerHTML = `
     <h3></h3>
@@ -88,6 +88,7 @@ form.innerHTML = `
         <label class="field">Où ? <input name="place" placeholder="Commune, adresse, ou latitude, longitude" autocomplete="off"></label>
         <div id="p-results"></div>
     </div></fieldset>
+    <div class="segmented" data-area><button type="button" data-mode="keep">Retirer des parcelles</button><button type="button" data-mode="add">Ajouter des parcelles</button></div>
     <p class="muted small" data-help></p>
     <div id="p-map"></div>
     <label class="field">Rayon : <strong id="p-radius"></strong> <input name="radius" type="range" min="200" max="3000" step="50" value="500"></label>
@@ -97,6 +98,7 @@ form.innerHTML = `
     <p class="error" role="alert"></p>
     <div class="row end"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Créer le projet</button></div>`;
 
+const ign = (layer, format) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&FORMAT=image/${format}&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 function drawSymbols() {
     byId('p-symbols').innerHTML = symbolButtons(symbol);
 }
@@ -118,22 +120,21 @@ function openForm(project = null) { // null: a new one
     form.hidden = false;
     byId('new-project-btn').disabled = true;
     form.querySelectorAll('[data-new]').forEach(part => { part.hidden = part.disabled = !!project; });
-    form.querySelector('[data-area]').hidden = !project;
-    form.querySelector('h3').innerText = project ? `Zone de travail de « ${project.name} »` : 'Nouveau projet';
-    form.querySelector('[data-help]').innerText = project
-        ? 'Touchez la carte pour déplacer le cercle. Les parcelles en dehors ne seront plus chargées, sauf celles du projet et celles qui ont une note, un avis ou un message. Vous pourrez agrandir la zone plus tard.'
-        : 'Touchez la carte pour placer le centre. Les parcelles sont chargées dans le cercle ; les pentes et la 3D couvrent le carré.';
-    form.querySelector('.primary').innerText = project ? 'Changer la zone' : 'Créer le projet';
+    form.querySelectorAll('[data-area]').forEach(part => { part.hidden = !project; });
+    form.radius.max = 3000;
+    form.querySelector('h3').innerText = project ? `Parcelles de « ${project.name} »` : 'Nouveau projet';
+    if (!project) {
+        form.querySelector('[data-help]').innerText = 'Touchez la carte pour placer le centre. Les parcelles sont chargées dans le cercle ; les pentes et la 3D couvrent le carré.';
+        form.querySelector('.primary').innerText = 'Créer le projet';
+    }
     form.querySelector('.primary').disabled = false;
     form.querySelector('.error').innerText = byId('p-count').innerText = '';
     if (!pickMap) {
-        const ign = (layer, format) => L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=normal&FORMAT=image/${format}&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,
-            { maxZoom: 19, attribution: '© IGN' });
-        const plan = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'png');
+        const base = (layer, format) => L.tileLayer(ign(layer, format), { maxZoom: 19, attribution: '© IGN' }), plan = base('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'png');
         pickMap = L.map('p-map', { layers: [plan] }).setView([46.6, 2.4], 5);
         pickMap._createRenderer = options => new SteadySvg(options);
         setupZoom(pickMap);
-        L.control.layers({ 'Plan': plan, 'Photo aérienne': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg') }, null, { collapsed: false }).addTo(pickMap);
+        L.control.layers({ 'Plan': plan, 'Photo aérienne': base('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg') }, null, { collapsed: false }).addTo(pickMap);
         pickMap.on('click', e => setCentre(e.latlng.lat, e.latlng.lng));
     }
     drawSymbols();
@@ -143,6 +144,10 @@ function openForm(project = null) { // null: a new one
 byId('new-project-btn').onclick = () => openForm();
 form.querySelector('[data-cancel]').onclick = closeForm;
 form.radius.oninput = drawShapes;
+form.radius.onchange = () => { // released: the whole circle stays in view
+    const circle = centre && L.latLng(centre).toBounds(2 * Number(form.radius.value));
+    if (circle && !pickMap.getBounds().contains(circle)) pickMap.fitBounds(circle);
+};
 
 function setCentre(lat, lng, zoom) {
     centre = [Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6];
@@ -152,7 +157,7 @@ function setCentre(lat, lng, zoom) {
 }
 function drawShapes() {
     const radius = Number(form.radius.value), half = Math.max(250, Math.min(750, radius)); // same rule as project-data.js
-    byId('p-radius').innerText = radius + ' m';
+    byId('p-radius').innerText = number(radius) + ' m';
     shapes?.remove();
     if (!centre) return;
     shapes = L.featureGroup([
@@ -163,15 +168,17 @@ function drawShapes() {
     if (area) countParcels(radius);
 }
 
-// Changing the area: the parcels as they are now, the drawings, and what the circle keeps
-const REACH = 3000; // metres: the largest circle. What is drawn further from the project doesn't count
+// Removing parcels outside of the circle, or adding those that are missing inside of it
+const REACH = 10000; // metres: the largest circle. What is further from the project doesn't count
+const MOST = 20000;  // parcels in a project, same as project-data.js
 const metresFrom = ([lat0, lng0]) => { const east = 111320 * Math.cos(lat0 * Math.PI / 180); return ([lat, lng]) => Math.hypot((lat - lat0) * 111132, (lng - lng0) * east); };
 async function openArea(project) {
     openForm(project);
-    const error = form.querySelector('.error'), submit = form.querySelector('.primary'), mine = area = { project, layers: [], parcels: [] };
+    const error = form.querySelector('.error'), submit = form.querySelector('.primary'), mine = area = { project, mode: 'keep', layers: [], parcels: [] };
     submit.disabled = true;
     byId('p-count').innerText = 'Chargement des parcelles…';
     pickMap.setView([project.lat, project.lng], 15);
+    setMode('keep');
     try {
         const [now, cadastre] = await Promise.all([api(`/projects/${project.slug}/area`), apiFetch('/data/cadastre.json', {}, project.slug).then(res => { if (!res.ok) throw new Error('Les parcelles n’ont pas pu être chargées'); return res.json(); })]);
         if (area !== mine) return; // closed meanwhile
@@ -183,12 +190,14 @@ async function openArea(project) {
             layer.add(id, rings);
             return { id, points: rings.flat().map(([lng, lat]) => [lat, lng]) };
         });
-        layer.setLook({ color: '#5b6b75', opacity: 0.8, marked: '#11507b' });
         area.parcelLayer = layer;
-        area.layers = [layer, L.featureGroup(area.drawings.map(d => (d.kind === 'zone' ? L.polygon : L.polyline)(d.points, { color: d.color || 'red', weight: 2.5, fillOpacity: 0.15, interactive: false })))];
-        area.layers.forEach(one => one.addTo(pickMap));
-        submit.disabled = false;
-        if (now.chosen) show([now.lat, now.lng], now.radius); else fit();
+        area.missing = L.tileLayer(ign('CADASTRALPARCELS.PARCELLAIRE_EXPRESS', 'png'), { minZoom: 14, minNativeZoom: 16, maxZoom: 19, opacity: 0.75 }); // every parcel of France, to see those that can be added. IGN draws them from level 16
+        const near = metresFrom([project.lat, project.lng]), distances = area.parcels.map(p => Math.max(...p.points.map(near))).filter(d => d < REACH);
+        form.radius.max = Math.min(REACH, Math.max(3000, Math.ceil(distances.reduce((a, b) => Math.max(a, b), 0) / 500) * 500)); // up to what the project already has
+        area.layers = [area.missing, layer, L.featureGroup(area.drawings.map(d => (d.kind === 'zone' ? L.polygon : L.polyline)(d.points, { color: d.color || 'red', weight: 2.5, fillOpacity: 0.15, interactive: false })))];
+        area.layers.slice(1).forEach(one => one.addTo(pickMap));
+        setMode(area.mode);
+        if (now.circle) show([now.circle.lat, now.circle.lng], now.circle.radius); else fit();
     } catch (err) { if (area === mine) { byId('p-count').innerText = ''; error.innerText = err.message; } }
 }
 function show(middle, radius) {
@@ -198,24 +207,64 @@ function show(middle, radius) {
 }
 function fit() { // the circle around the drawings and the parcels in use, with some margin
     const { project, drawings, parcels, used } = area, near = metresFrom([project.lat, project.lng]);
-    const shapesNear = [...drawings.map(d => d.points), ...parcels.filter(p => used.has(p.id)).map(p => p.points)].filter(points => points.every(p => near(p) < REACH));
+    const shapesNear = [...drawings.map(d => d.points), ...parcels.filter(p => used.has(p.id)).map(p => p.points)].filter(points => points.every(p => near(p) < 3000));
     const points = shapesNear.flat();
     if (!points.length) { show([project.lat, project.lng], project.radius); return; }
     const middle = [0, 1].map(i => { const all = points.map(p => p[i]); return (Math.min(...all) + Math.max(...all)) / 2; });
     show(middle, Math.ceil((Math.max(...points.map(metresFrom(middle))) + 100) / 50) * 50);
 }
 form.querySelector('[data-fit]').onclick = fit;
-let counting = 0;
+function setMode(mode) {
+    area.mode = mode;
+    form.querySelectorAll('[data-mode]').forEach(button => button.setAttribute('aria-pressed', button.dataset.mode === mode));
+    form.querySelector('[data-help]').innerText = mode === 'keep'
+        ? 'Touchez la carte pour déplacer le cercle. Seules les parcelles en bleu restent. Celles du projet et celles qui ont une note, un avis ou un message sont toujours gardées.'
+        : 'Touchez la carte pour déplacer le cercle. Les parcelles qui y manquent seront téléchargées, rien n’est retiré. En bleu : celles que le projet a déjà.';
+    form.querySelector('.primary').innerText = mode === 'keep' ? 'Retirer les autres parcelles' : 'Ajouter ces parcelles';
+    if (!area.parcelLayer) return;
+    area.parcelLayer.setLook(mode === 'keep' ? { color: '#5b6b75', opacity: 0.8, marked: '#11507b' } : { color: '#0b63d6', opacity: 1, marked: '#0b63d6' });
+    if (mode === 'add') area.missing.addTo(pickMap); else area.missing.remove();
+    if (centre) countParcels(Number(form.radius.value));
+}
+form.addEventListener('click', e => { const button = e.target.closest('[data-mode]'); if (button && area) setMode(button.dataset.mode); });
+let counting = 0, asking = 0;
 function countParcels(radius) { // once per picture while the slider moves
     cancelAnimationFrame(counting);
+    clearTimeout(asking);
     counting = requestAnimationFrame(() => {
         if (!area?.parcelLayer) return;
-        const distance = metresFrom(centre), inside = p => distance(p) <= radius, kept = area.parcels.filter(p => area.used.has(p.id) || p.points.some(inside));
-        area.parcelLayer.setMarked(kept.map(p => p.id));
-        const out = area.drawings.filter(d => !d.points.every(inside)).length;
-        byId('p-count').innerHTML = `<strong>Environ ${plural(kept.length, 'parcelle')}</strong>, contre ${number(area.parcels.length)} aujourd’hui.`
-            + (out ? ` ${out > 1 ? `${out} dessins dépassent du cercle : ils restent` : 'Un dessin dépasse du cercle : il reste'}, mais les parcelles dessous peuvent manquer.` : '');
+        const distance = metresFrom(centre), inside = p => distance(p) <= radius, within = area.parcels.filter(p => p.points.some(inside)), all = area.parcels.length;
+        const say = (html, possible = true) => { byId('p-count').innerHTML = html; form.querySelector('.primary').disabled = !possible; };
+        if (area.mode === 'keep') {
+            const kept = new Set([...within.map(p => p.id), ...area.used].filter(id => area.parcelLayer.has(id))), out = area.drawings.filter(d => !d.points.every(inside)).length;
+            area.parcelLayer.setMarked(kept);
+            if (kept.size === all) say(`Rien à retirer : les ${number(all)} parcelles du projet sont dans le cercle.`, false);
+            else say(`<strong>Environ ${plural(kept.size, 'parcelle')} sur ${number(all)}</strong> ${kept.size > 1 ? 'restent' : 'reste'}.`
+                + (out ? ` ${out > 1 ? `${out} dessins dépassent du cercle : ils ne sont pas retirés` : 'Un dessin dépasse du cercle : il n’est pas retiré'}, mais les parcelles dessous peuvent manquer.` : ''));
+            return;
+        }
+        area.parcelLayer.setMarked([]);
+        say('Recherche des parcelles qui manquent…', false);
+        const mine = area, circle = centre;
+        asking = setTimeout(async () => { // IGN counts those of the circle
+            const total = await countInFrance(circle, radius).catch(() => null);
+            if (area !== mine || area.mode !== 'add' || centre !== circle || Number(form.radius.value) !== radius) return; // changed meanwhile
+            const more = total === null ? 0 : Math.max(0, total - within.length);
+            if (total === null) say('Les parcelles qui manquent dans le cercle seront ajoutées.');
+            else if (!total) say('Il n’y a pas de cadastre à cet endroit.', false);
+            else if (all + more > MOST) say(`<strong>Environ ${number(more)} parcelles à ajouter</strong> : c’est trop, un projet peut en avoir ${number(MOST)} au plus. Réduisez le cercle.`, false);
+            else if (more <= total * 0.01) say('Le projet a déjà toutes les parcelles de ce cercle.', false);
+            else say(`<strong>Environ ${plural(more, 'parcelle')} à ajouter</strong> aux ${number(all)} du projet.`);
+        }, 400);
     });
+}
+async function countInFrance([lat, lng], radius) {
+    // IGN's own DWITHIN takes a degree of longitude for a degree of latitude: too narrow
+    const ring = Array.from({ length: 49 }, (_, i) => i % 48 * Math.PI / 24).map(a => `${(lat + radius * Math.sin(a) / 111132).toFixed(6)} ${(lng + radius * Math.cos(a) / 111320 / Math.cos(lat * Math.PI / 180)).toFixed(6)}`);
+    const query = new URLSearchParams({ SERVICE: 'WFS', VERSION: '2.0.0', REQUEST: 'GetFeature', RESULTTYPE: 'hits', TYPENAMES: 'CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle', CQL_FILTER: `INTERSECTS(geom,POLYGON((${ring.join()})))` });
+    const found = (await fetch('https://data.geopf.fr/wfs/ows?' + query).then(r => r.text())).match(/numberMatched="(\d+)"/);
+    if (!found) throw new Error('no count');
+    return Number(found[1]);
 }
 
 let searchTimer = null;
@@ -246,7 +295,7 @@ form.addEventListener('submit', async e => {
     if (!centre) { error.innerText = 'Placez d’abord le centre du projet sur la carte.'; return; }
     button.disabled = true;
     try {
-        if (area) await api(`/projects/${area.project.slug}/area`, 'PUT', { lat: centre[0], lng: centre[1], radius: form.radius.value });
+        if (area) await api(`/projects/${area.project.slug}/area`, 'PUT', { mode: area.mode, lat: centre[0], lng: centre[1], radius: form.radius.value });
         else await api('/projects', 'POST', { name: form.elements.name.value, marker: form.marker.value, icon: symbol, lat: centre[0], lng: centre[1], radius: form.radius.value });
         closeForm();
         await refreshProjects();

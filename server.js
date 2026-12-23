@@ -122,10 +122,10 @@ async function newSlug(name) {
     }
 }
 
-function checkCircle(body) {
+function checkCircle(body, max = 3000) {
     const lat = Number(body?.lat ?? NaN), lng = Number(body?.lng ?? NaN), radius = Math.round(Number(body?.radius));
     if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Refused(400, 'Choisissez le centre sur la carte');
-    if (!(radius >= 100 && radius <= 3000)) throw new Refused(400, 'Le rayon doit être entre 100 et 3000 m');
+    if (!(radius >= 100 && radius <= max)) throw new Refused(400, `Le rayon doit être entre 100 et ${max} m`);
     return { lat, lng, radius };
 }
 async function theProject(req) {
@@ -161,20 +161,20 @@ site.put('/projects/:slug', requireAdmin, async (req, res) => { // its address s
     res.json({ success: true });
 });
 
-// The circle where parcels are loaded, and what it should not lose sight of
-const areaOf = p => p.area_radius ? { lat: p.area_lat, lng: p.area_lng, radius: p.area_radius } : { lat: p.lat, lng: p.lng, radius: p.radius };
+// Parcels are removed outside of a circle (mode 'keep') or added inside of it (mode 'add'). Those in use are never removed.
 const parcelsInUse = async id => (await db.all(`SELECT parcel_id AS parcel FROM highlighted_parcels WHERE project_id = ? UNION SELECT parcel_id FROM parcel_notes WHERE project_id = ?
     UNION SELECT substr(ref, 8) FROM messages WHERE project_id = ? AND ref LIKE 'parcel:%' UNION SELECT substr(ref, 8) FROM ratings WHERE project_id = ? AND ref LIKE 'parcel:%'`, id, id, id, id)).map(r => r.parcel);
 site.get('/projects/:slug/area', requireAdmin, async (req, res) => {
     const p = await theProject(req);
     const drawings = await db.all(`SELECT DISTINCT kind, color, points FROM drawings WHERE project_id = ? AND hidden = 0 AND scenario_id IN (SELECT id FROM scenarios WHERE archived = 0)`, p.id);
-    res.json({ ...areaOf(p), chosen: !!p.area_radius, parcels: await parcelsInUse(p.id), drawings: drawings.map(d => ({ ...d, points: JSON.parse(d.points) })) });
+    res.json({ circle: p.area_radius ? { lat: p.area_lat, lng: p.area_lng, radius: p.area_radius } : null, parcels: await parcelsInUse(p.id), drawings: drawings.map(d => ({ ...d, points: JSON.parse(d.points) })) });
 });
 site.put('/projects/:slug/area', requireAdmin, async (req, res) => {
-    const p = await theProject(req), area = checkCircle(req.body);
+    const p = await theProject(req), area = checkCircle(req.body, 10000), mode = req.body.mode;
+    if (!['keep', 'add'].includes(mode)) throw new Refused(400, 'Retirer ou ajouter des parcelles ?');
     const { changes } = await db.run(`UPDATE projects SET status = 'updating' WHERE id = ? AND status = 'ready'`, p.id);
     if (!changes) throw new Refused(409, 'Ce projet est déjà en cours de préparation');
-    inTurn(() => changeArea(p.id, area));
+    inTurn(() => changeArea(p.id, area, mode));
     res.json({ success: true });
 });
 
@@ -425,13 +425,14 @@ async function build(id) {
     await setStatus(code === 0 ? 'ready' : 'error', code === 0 ? last : last || 'Arrêt inattendu');
 }
 // The project stays usable meanwhile, and keeps its parcels if this fails
-const UNCHANGED = 'La zone n’a pas changé : ';
-async function changeArea(id, area) {
+const UNCHANGED = 'Les parcelles n’ont pas changé : ';
+async function changeArea(id, area, mode) {
     const p = await db.get('SELECT * FROM projects WHERE id = ?', id);
-    const { code, last } = await prepare(p, { area, loaded: areaOf(p), keep: await parcelsInUse(id) });
+    const { code, last } = await prepare(p, { area, mode, keep: await parcelsInUse(id) });
     const before = p.status_detail.split(' · ').filter(part => !part.startsWith(UNCHANGED));
     if (code !== 0) return db.run(`UPDATE projects SET status = 'ready', status_detail = ? WHERE id = ?`, [UNCHANGED + (last || 'arrêt inattendu'), ...before].join(' · '), id);
-    await db.run(`UPDATE projects SET status = 'ready', status_detail = ?, area_lat = ?, area_lng = ?, area_radius = ? WHERE id = ?`, [last, ...before.slice(1)].join(' · '), area.lat, area.lng, area.radius, id);
+    await db.run(`UPDATE projects SET status = 'ready', status_detail = ? WHERE id = ?`, [last, ...before.slice(1)].join(' · '), id);
+    if (mode === 'keep') await db.run('UPDATE projects SET area_lat = ?, area_lng = ?, area_radius = ? WHERE id = ?', area.lat, area.lng, area.radius, id);
 }
 
 // ---------- addresses ----------

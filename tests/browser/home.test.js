@@ -87,24 +87,40 @@ test('renaming a project', async open => {
     assert.match(await card.getByRole('link').getAttribute('href'), /^named\/$/);
 });
 
-test('changing the area of a project: a circle around the drawings is proposed', async open => {
+test('removing parcels outside of a circle, then adding what is missing', async open => {
     const { admin, addProject } = suite.site;
     await addProject('area');
     await admin.post('/area/api/drawings', { kind: 'zone', points: [at(-160, 40), at(-120, 40), at(-120, 60), at(-160, 60)] }); // 200 m around it miss the parcel in the east
     const page = await open('/', { as: admin }), card = page.locator('.project', { hasText: 'Projet area' }), form = page.locator('#new-project');
-    await card.getByRole('button').click();
-    await page.getByRole('button', { name: 'Changer la zone de travail' }).click();
-    await form.getByText('Environ 4 parcelles, contre 5 aujourd’hui.').waitFor();
+    const openForm = async () => { await card.getByRole('button').click(); await page.getByRole('button', { name: 'Ajouter ou retirer des parcelles' }).click(); };
+    await openForm();
+    await form.getByText('Environ 4 parcelles sur 5 restent.').waitFor();
     await form.locator('[name=radius]').fill('500');
-    await form.getByText('Environ 5 parcelles').waitFor();
+    await form.getByText('Rien à retirer').waitFor();
+    assert.equal(await form.getByRole('button', { name: 'Retirer les autres parcelles' }).isDisabled(), true);
     await form.getByRole('button', { name: 'Entourer les dessins' }).click();
-    await form.getByText('Environ 4 parcelles').waitFor();
-    await form.getByRole('button', { name: 'Changer la zone' }).click();
+    await form.getByText('Environ 4 parcelles sur 5').waitFor();
+    await form.getByRole('button', { name: 'Retirer les autres parcelles' }).click();
     await card.getByText('4 parcelles (Testville)').waitFor();
+
+    let total = 0; // what IGN counts in the circle
+    await page.route(/RESULTTYPE=hits/, route => route.fulfill({ body: `<wfs:FeatureCollection numberMatched="${total}"/>`, headers: { 'access-control-allow-origin': '*' } }));
+    await openForm();
+    await form.getByRole('button', { name: 'Ajouter des parcelles' }).click();
+    await form.getByText('Il n’y a pas de cadastre à cet endroit.').waitFor();
+    total = 30000;
+    await form.locator('[name=radius]').fill('600');
+    await form.getByText('c’est trop').waitFor();
+    assert.equal(await form.getByRole('button', { name: 'Ajouter ces parcelles' }).isDisabled(), true);
+    total = 5;
+    await form.locator('[name=radius]').fill('500');
+    await form.getByText('Environ 1 parcelle à ajouter aux 4 du projet.').waitFor();
+    await form.getByRole('button', { name: 'Ajouter ces parcelles' }).click();
+    await card.getByText('5 parcelles (Testville)').waitFor();
     // The same form then serves for a new project
     await page.getByRole('button', { name: 'Nouveau projet' }).click();
     assert.equal(await form.getByLabel('Nom du projet').isVisible(), true);
-    assert.equal(await form.getByRole('button', { name: 'Entourer les dessins' }).isVisible(), false);
+    for (const name of ['Entourer les dessins', 'Ajouter des parcelles']) assert.equal(await form.getByRole('button', { name }).isVisible(), false);
 });
 
 test('removing a project asks first', async open => {

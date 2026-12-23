@@ -46,17 +46,18 @@ const BDTOPO = {
 globalThis.fetch = async input => {
     const url = new URL(input), { searchParams: params } = url, { cadastre: parcels, relief } = setting();
     if (hiccups-- > 0) throw new TypeError('fetch failed');
-    if (url.host === 'geo.api.gouv.fr') {
-        const lat = Number(params.get('lat')), lng = Number(params.get('lon'));
-        if (lat < 42) return Response.json([]); // not in France
-        return Response.json(lng > at(400, 0)[1] ? [{ nom: 'Voisinville', code: '67002' }] : [{ nom: 'Testville', code: '67001' }]);
-    }
+    const communeAt = (lat, lng) => lat < 42 ? [] : lng > at(400, 0)[1] ? [['67002', 'Voisinville']] : [['67001', 'Testville']]; // below 42: not in France
+    if (url.host === 'geo.api.gouv.fr') return Response.json(communeAt(Number(params.get('lat')), Number(params.get('lon'))).map(([code, nom]) => ({ code, nom })));
     if (url.host === 'cadastre.data.gouv.fr') {
         if (parcels === 'missing' || !url.pathname.includes('/67/67001/')) return new Response('', { status: 404 });
         const tooFar = { ...cadastre.features[0], id: '670010000Z9999', geometry: { type: 'Polygon', coordinates: [ring([[5000, 0], [5100, 0], [5100, 100]])] } };
         return new Response(zlib.gzipSync(JSON.stringify({ type: 'FeatureCollection', features: [...cadastre.features, tooFar] })));
     }
     if (url.host === 'data.geopf.fr' && relief === 'down') return new Response('', { status: 503 });
+    if (params.get('TYPENAMES')?.endsWith(':commune')) { // those that the circle touches
+        const corners = params.get('CQL_FILTER').match(/\(\((.+)\)\)/)[1].split(',').map(point => point.split(' ').map(Number));
+        return Response.json({ features: [...new Map(corners.flatMap(point => communeAt(...point)))].map(([code_insee, nom_officiel]) => ({ properties: { code_insee, nom_officiel } })) });
+    }
     if (url.pathname === '/wfs/ows') return Response.json({ features: BDTOPO[params.get('TYPENAMES').split(':')[1]] });
     if (url.pathname === '/wms-r/wms') {
         const layer = params.get('LAYERS');

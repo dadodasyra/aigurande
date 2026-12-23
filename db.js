@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS projects (
     lat REAL NOT NULL,
     lng REAL NOT NULL,
     zoom INTEGER NOT NULL DEFAULT 16,
-    radius INTEGER NOT NULL,            -- parcels are loaded up to this distance (m), unless the area was changed since
-    area_lat REAL, area_lng REAL, area_radius INTEGER, -- the circle chosen later for the parcels; slopes and 3D stay where they are
+    radius INTEGER NOT NULL,            -- parcels are loaded up to this distance (m), unless some were removed or added since
+    area_lat REAL, area_lng REAL, area_radius INTEGER, -- the last circle outside of which parcels were removed; slopes and 3D don't depend on it
     status TEXT NOT NULL DEFAULT 'building',  -- building | ready | updating (its parcels) | error
     status_detail TEXT NOT NULL DEFAULT '',
     archived INTEGER NOT NULL DEFAULT 0,

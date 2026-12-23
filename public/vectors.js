@@ -58,6 +58,7 @@ export const ParcelLayer = L.Layer.extend({
         for (const i of [0, 1]) { cell.box[i] = Math.min(cell.box[i], box[i]); cell.box[i + 2] = Math.max(cell.box[i + 2], box[i + 2]); }
         this._shapes.set(id, { path, box });
     },
+    has(id) { return this._shapes.has(id); },
     setLook(look) { this._look = look; this._draw(); }, // { color, opacity, marked }
     setMarked(ids) { this._marked = [...ids].map(id => this._shapes.get(id)).filter(Boolean); this._draw(); },
 

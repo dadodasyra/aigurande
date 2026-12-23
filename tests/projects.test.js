@@ -68,37 +68,40 @@ test('renaming keeps the address, so that links still work', async () => {
     assert.equal(await admin.status('PUT', '/api/projects/unknown', { name: 'x' }), 404);
 });
 
-test('changing the area where parcels are loaded', async t => {
+test('removing and adding parcels', async t => {
     const { slug, id } = await site.addProject('area'), url = `/api/projects/${slug}/area`, api = `/${slug}/api`;
-    const circle = (east, north, radius) => { const [lat, lng] = at(east, north); return { lat, lng, radius }; };
-    const change = async area => { await admin.put(url, area); return until(async () => { const p = await find(slug); return p.status === 'ready' && p; }, 'the new area'); };
+    const circle = (mode, east, north, radius) => { const [lat, lng] = at(east, north); return { mode, lat, lng, radius }; };
+    const change = async area => { await admin.put(url, area); return until(async () => { const p = await find(slug); return p.status === 'ready' && p; }, 'the new parcels'); };
     const parcels = async () => (await admin.get(api + '/data/cadastre.json')).features.map(f => f.id).sort();
-    const all = Object.values(PARCELS).sort(), small = circle(-200, 50, 105); // reaches the north-west parcel only
+    const all = Object.values(PARCELS).sort(), small = circle('keep', -200, 50, 105); // reaches the north-west parcel only
     await admin.put(`${api}/parcels/${PARCELS.far}/note`, { content: 'à garder' });
     await admin.post(api + '/drawings', { kind: 'line', points: [at(0, 0), at(50, 0)] });
 
-    await t.test('what it is now, and what is in use', async () => {
-        const { radius, chosen, parcels: used, drawings } = await admin.get(url);
-        assert.deepEqual([radius, chosen, used, drawings.map(d => d.kind)], [500, false, [PARCELS.far], ['line']]);
-        for (const wrong of [{ radius: 300 }, { ...CENTRE, radius: 99 }, { ...CENTRE, radius: 3001 }]) assert.equal(await admin.status('PUT', url, wrong), 400);
+    await t.test('what is in use', async () => {
+        const { circle: last, parcels: used, drawings } = await admin.get(url);
+        assert.deepEqual([last, used, drawings.map(d => d.kind)], [null, [PARCELS.far], ['line']]);
+        for (const wrong of [{ mode: 'keep', radius: 300 }, { ...small, radius: 99 }, { ...small, radius: 10001 }, { ...small, mode: undefined }]) assert.equal(await admin.status('PUT', url, wrong), 400);
     });
-    await t.test('smaller: parcels in use stay, nothing is downloaded, the first file is kept', async () => {
+    await t.test('removing: parcels in use stay, nothing is downloaded, the first file is kept', async () => {
         const p = await change(small);
         assert.deepEqual(await parcels(), [PARCELS.northWest, PARCELS.far].sort());
         assert.equal(p.statusDetail, '2 parcelles (Testville)');
-        assert.doesNotMatch(site.log, /\[BUILD area\] Cadastre de/);
         assert.equal(JSON.parse(fs.readFileSync(path.join(site.cwd, 'data/area/cadastre.first.json'))).features.length, 5);
-        const now = await admin.get(url);
-        assert.deepEqual([now.radius, now.chosen, now.lat], [105, true, small.lat]);
+        assert.deepEqual((await admin.get(url)).circle, { lat: small.lat, lng: small.lng, radius: 105 });
         assert.deepEqual([(await admin.get(api + '/state')).drawings.length, p.lat], [1, CENTRE.lat], 'the drawings and the centre of the project don’t move');
+        await change(circle('keep', 0, 0, 5000));
+        assert.equal((await parcels()).length, 2, 'a larger circle adds nothing');
+        assert.doesNotMatch(site.log, /\[BUILD area\] Cadastre de/);
     });
     await t.test('a place without parcels changes nothing, and says why', async () => {
-        const p = await change({ lat: 40, lng: 7, radius: 300 });
-        assert.equal(p.statusDetail, 'La zone n’a pas changé : Aucune commune française à cet endroit · 2 parcelles (Testville)');
-        assert.deepEqual([(await parcels()).length, (await admin.get(url)).radius], [2, 105]);
+        const p = await change({ mode: 'add', lat: 40, lng: 7, radius: 300 });
+        assert.equal(p.statusDetail, 'Les parcelles n’ont pas changé : Aucune commune française à cet endroit · 2 parcelles (Testville)');
+        assert.equal((await parcels()).length, 2);
     });
-    await t.test('larger again: what is missing is downloaded', async () => {
-        assert.equal((await change(circle(0, 0, 300))).statusDetail, '5 parcelles (Testville)');
+    await t.test('adding: only what is missing in the circle, and nothing is removed', async () => {
+        assert.equal((await change(circle('add', 50, 200, 105))).statusDetail, '3 parcelles (Testville)'); // reaches the north-east parcel only
+        assert.deepEqual(await parcels(), [PARCELS.northWest, PARCELS.northEast, PARCELS.far].sort());
+        assert.equal((await change(circle('add', 0, 0, 300))).statusDetail, '5 parcelles (Testville)');
         assert.deepEqual(await parcels(), all);
     });
     await t.test('one change at a time, and a restart in the middle leaves the project usable', async () => {

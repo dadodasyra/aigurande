@@ -4,8 +4,8 @@
 //   3d/{meta.json,terrain.bin,satellite.jpg,vectors.json}   3D view (IGN RGE ALTI, BD ORTHO, BD TOPO, LiDAR HD)
 //
 // usage: node project-data.js <folder> '{"lat":..,"lng":..,"radius":..}'
-//        with {"area":{lat,lng,radius},"loaded":{lat,lng,radius},"keep":[ids]}: only changes the parcels of an existing
-//        project to another circle. `loaded` is the previous circle, `keep` the parcels to keep wherever they are.
+//        with {"area":{lat,lng,radius},"mode":"keep"|"add","keep":[ids]}: only changes the parcels of an existing project:
+//        removes those outside of the circle, except the ids to keep, or adds those inside of it.
 // Files that already exist are kept: delete one to rebuild it. Each printed line is a progress
 // message shown to the user, and the last one is the result. Run by server.js for new projects.
 const fs = require('fs');
@@ -70,12 +70,24 @@ function distanceToCentre(polygon) { // of [ring, ...holes] in local metres; 0 w
 }
 
 // ---------- parcels ----------
+// For IGN's filters. Their own DWITHIN takes a degree of longitude for a degree of latitude, so it is too narrow
+const circle = (frame, radius) => `POLYGON((${Array.from({ length: 49 }, (_, i) => i % 48 * Math.PI / 24).map(a => `${round(frame.lat0 + radius * Math.sin(a) / frame.mLat, 6)} ${round(frame.lon0 + radius * Math.cos(a) / frame.mLon, 6)}`).join()}))`;
+async function communesAround(frame, radius) { // [[code, name], ...]
+    try {
+        const { features } = JSON.parse(await download(`${WFS}&TYPENAMES=ADMINEXPRESS-COG.LATEST:commune&PROPERTYNAME=code_insee,nom_officiel&CQL_FILTER=`
+            + encodeURIComponent(`INTERSECTS(geometrie,${circle(frame, radius + 50)})`))); // the parcels don't follow the borders exactly
+        return features.map(f => [f.properties.code_insee, f.properties.nom_officiel]);
+    } catch (err) { // IGN is down: ask elsewhere, at enough points to meet the communes of a small circle
+        console.error(err);
+        const points = [[0, 0]];
+        for (const [r, n] of [[radius / 2, 6], [radius, 16]]) for (let i = 0; i < n; i++) points.push([r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n)]);
+        const found = await Promise.all(points.map(async ([x, y]) => JSON.parse(await download(
+            `https://geo.api.gouv.fr/communes?lat=${frame.lat0 + y / frame.mLat}&lon=${frame.lon0 + x / frame.mLon}&fields=nom,code`))));
+        return found.flat().map(c => [c.code, c.nom]);
+    }
+}
 async function downloadParcels(frame, radius) {
-    const points = [[0, 0]]; // enough points to meet every commune that the circle touches
-    for (const [r, n] of [[radius / 2, 6], [radius, 16]]) for (let i = 0; i < n; i++) points.push([r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n)]);
-    const found = await Promise.all(points.map(async ([x, y]) => JSON.parse(await download(
-        `https://geo.api.gouv.fr/communes?lat=${frame.lat0 + y / frame.mLat}&lon=${frame.lon0 + x / frame.mLon}&fields=nom,code`))));
-    const communes = [...new Map(found.flat().map(c => [c.code, c.nom]))];
+    const communes = [...new Map(await communesAround(frame, radius))];
     if (!communes.length) throw new Error('Aucune commune française à cet endroit');
 
     const features = [], loaded = new Set();
@@ -105,19 +117,20 @@ async function buildCadastre(dir, frame, radius) {
     if (!features.length) throw new Error(`Pas de cadastre numérique ici (${Object.values(communes).join(', ')})`);
     return saveParcels(dir, features, communes);
 }
-async function changeArea(dir, { area, loaded, keep }) {
+const MOST = 20000; // parcels in a project: phones have to load them all
+async function changeArea(dir, { area, mode, keep }) {
     const file = path.join(dir, 'cadastre.json'), first = path.join(dir, 'cadastre.first.json'), frame = localFrame(area.lat, area.lng), kept = new Set(keep);
     let { features, communes = {} } = JSON.parse(fs.readFileSync(file));
     for (const f of features) f.id = String(f.id || f.properties.id);
-    const [x, y] = frame.toLocal([loaded.lng, loaded.lat]);
-    if (Math.hypot(x, y) + area.radius > loaded.radius) { // some of it was never loaded
+    if (mode === 'add') {
         const found = await downloadParcels(frame, area.radius), ids = new Set(found.features.map(f => f.id));
-        // Kept from the file: what is in use, even if the cadastre no longer has it, and the communes that could not be downloaded
-        features = [...found.features, ...features.filter(f => !ids.has(f.id) && (kept.has(f.id) || !found.loaded.has(communeOf(f))))];
+        if (!ids.size) throw new Error('pas de cadastre numérique à cet endroit');
+        // A parcel that the cadastre has divided or merged since is replaced, unless it is in use
+        features = [...features.filter(f => !ids.has(f.id) && (kept.has(f.id) || !found.loaded.has(communeOf(f)) || !within(f, frame, area.radius))), ...found.features];
         communes = { ...communes, ...found.communes };
-    }
-    features = features.filter(f => kept.has(f.id) || within(f, frame, area.radius));
-    if (!features.length) throw new Error('aucune parcelle à cet endroit');
+        if (features.length > MOST) throw new Error(`cela ferait ${features.length} parcelles, le maximum est ${MOST}`);
+    } else features = features.filter(f => kept.has(f.id) || within(f, frame, area.radius));
+    if (!features.length) throw new Error('il ne resterait aucune parcelle');
     if (!fs.existsSync(first)) fs.copyFileSync(file, first); // nothing is erased: the parcels as they were at first
     return saveParcels(dir, features, communes);
 }
