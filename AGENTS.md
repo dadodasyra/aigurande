@@ -35,6 +35,7 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 
 ## Deployment
 - **Pushing to `master` deploys to production** (`.github/workflows/deploy.yml`): `npm run check` and `npm run test:browser`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
+- **After a push to `master`, wait for the result**: `gh run watch <id> --exit-status` (about 2 minutes, `gh run list -L 1` gives the id). The work is done when the deploy job is green. If a test fails, nothing is deployed: fix it and push again, don't leave `master` red. The screenshots of the browser tests are in the artifacts of the run (`gh run download <id>`).
 - **Never edit files on the server.** Its folder is a git checkout that only fast-forwards, and a deploy fails if it finds local changes there. Change the code here and push. To undo a release, push a `git revert`.
 - The deploy script that runs is the one of the release already in place, so a change to it applies from the *next* deploy.
 - **Production setup**: one Node process under pm2 (`cadastre`) with its own port, folder, `.env`, `database.sqlite` and `data/`. An nginx on another machine serves it under `/cadastre/`, strips that prefix, and redirects the two former addresses (`/aigurande/`, `/heissenstein/`). The nginx config is not in this repo.
