@@ -218,8 +218,13 @@ dialog .row.end { margin-top: 4px; }
 #draw-bar strong { display: block; }
 
 /* what is drawn on the map */
+.map-ring { border: 4px solid #e8720c; border-radius: 50%; background: rgb(232 114 12 / .15); pointer-events: none !important; }
 .map-label { width: 0 !important; height: 0 !important; pointer-events: none !important; }
 .map-label span { position: absolute; transform: translate(-50%, -50%) rotate(var(--angle)) scale(var(--map-scale, 1)); white-space: nowrap; font-weight: 600; font-size: 16px; color: var(--c); filter: brightness(.65); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+/* See vectors.js: shapes go beyond the screen, and lines keep their thickness during a zoom */
+.leaflet-pane > svg { overflow: visible; }
+.leaflet-pane > svg path { vector-effect: non-scaling-stroke; }
+.leaflet-pane > canvas.parcels { pointer-events: none; }
 .map-place .pin { display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; background: var(--ink); color: #fff; box-shadow: var(--shadow); transform: scale(.7); }
 .map-place .icon { width: 17px; height: 17px; }
 .near .map-place .pin, .map-place.centre .pin { transform: none; }
@@ -230,6 +235,7 @@ dialog .row.end { margin-top: 4px; }
 .map-point { display: block; border: 3px solid var(--c); border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #fff; }
 .map-point.middle { border-width: 1px; opacity: .85; }
 .map-me { border: 3px solid #fff; border-radius: 50%; background: #0b63d6; box-shadow: var(--shadow); }
+body:not(.leaflet-dragging, .drawing-now) .leaflet-grab { cursor: pointer; }
 .drawing-now .leaflet-container, .drawing-now .leaflet-interactive { cursor: crosshair; }
 
 #overlay { position: absolute; inset: 0; z-index: 1300; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; background: var(--paper-2); text-align: center; }

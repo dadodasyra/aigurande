@@ -3,7 +3,7 @@ import * as L from './vendor/leaflet.js';
 import { icon, placeIcon } from './icons.js';
 import { api, ask, esc, openAccountMenu, openLogin, openMenu, session, toast } from './common.js';
 import { chooseOther, symbolButtons } from './symbols.js';
-import { calmWheel } from './wheel.js';
+import { setupZoom } from './zoom.js';
 
 const byId = id => document.getElementById(id);
 let me = null, projects = [], people = [];
@@ -100,7 +100,7 @@ function toggleForm(open) {
             { maxZoom: 19, attribution: '© IGN' });
         const plan = ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'png');
         pickMap = L.map('p-map', { layers: [plan] }).setView([46.6, 2.4], 5);
-        calmWheel(pickMap);
+        setupZoom(pickMap);
         L.control.layers({ 'Plan': plan, 'Photo aérienne': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'jpeg') }, null, { collapsed: false }).addTo(pickMap);
         pickMap.on('click', e => setCentre(e.latlng.lat, e.latlng.lng));
     }

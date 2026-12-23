@@ -5,11 +5,13 @@ import { api, esc, projectStorage, toast } from './common.js';
 import { area, bounds, contains, labelAngle, labelPoint, samples } from './geo.js';
 import { getDrawing } from './draw.js';
 import { loadSlope } from './slope.js';
-import { calmWheel } from './wheel.js';
+import { ParcelLayer, SteadySvg } from './vectors.js';
+import { setupZoom } from './zoom.js';
 
 export let map = null;
+export let zoomBy = null;           // (levels), for the buttons
 export let slope = null;            // see slope.js, null when the project has none
-export const parcels = new Map();   // id -> { id, label, points, box, area, commune, properties, layer }
+export const parcels = new Map();   // id -> { id, label, points, rings, box, area, town, properties }
 let project = null, pick = () => {};
 export const onPick = fn => { pick = fn; }; // called with 'parcel' or 'drawing', and the id
 
@@ -39,7 +41,7 @@ export function setBase(name) {
         ...[9, 12, 15].map(z => new Under(url, { pane: 'under', minZoom: z, maxZoom: 21, minNativeZoom: z, maxNativeZoom: z, zIndex: z })),
         L.tileLayer(url, { maxZoom: 21, maxNativeZoom: 19, attribution, keepBuffer: 4 })
     ]).addTo(map);
-    parcels.forEach(p => p.layer.setStyle(parcelStyle(p.id)));
+    parcelLayer?.setLook(parcelLook());
 }
 export function thumbnail(name) { // one tile of the project's centre
     const z = 15, n = 2 ** z, lat = project.lat * Math.PI / 180;
@@ -52,7 +54,8 @@ const narrow = matchMedia('(max-width: 760px)');
 export function setupMap(p) {
     project = p;
     map = L.map('map', { zoomControl: false, maxZoom: 21 }).setView([p.lat, p.lng], p.zoom);
-    calmWheel(map);
+    map._createRenderer = options => new SteadySvg(options);
+    zoomBy = setupZoom(map);
     map.attributionControl.setPrefix(false);
     for (const [name, z] of [['under', 150], ['slope', 350], ['selection', 420], ['drawings', 430], ['labels', 450]]) map.createPane(name).style.zIndex = z;
     for (const name of ['under', 'slope', 'selection', 'labels']) map.getPane(name).style.pointerEvents = 'none';
@@ -88,10 +91,7 @@ export const recentre = () => map.flyTo([project.lat, project.lng], project.zoom
 let parcelLayer = null, highlighted = new Set();
 export let parcelsVisible = projectStorage.getItem('parcelsHidden') !== '1';
 const PROJECT_COLOR = '#7a4fd0';
-function parcelStyle(id) {
-    if (highlighted.has(id)) return { color: PROJECT_COLOR, weight: 2, fill: true, fillColor: PROJECT_COLOR, fillOpacity: 0.32, opacity: 1 };
-    return BASES[baseName].photo ? { color: '#fff3b0', weight: 1, opacity: 0.75, fill: true, fillOpacity: 0 } : { color: '#5b6b75', weight: 1, opacity: 0.8, fill: true, fillOpacity: 0 };
-}
+const parcelLook = () => ({ marked: PROJECT_COLOR, ...(BASES[baseName].photo ? { color: '#fff3b0', opacity: 0.75 } : { color: '#5b6b75', opacity: 0.8 }) });
 // "C 516". In Alsace-Moselle the sections are numbers, that would be confused with the parcel's: "13 n° 47"
 export function parcelLabel(id) {
     const section = id.slice(-6, -4).replace(/^0/, ''), number = String(Number(id.slice(-4)) || id.slice(-4));
@@ -99,17 +99,21 @@ export function parcelLabel(id) {
 }
 export async function loadParcels() {
     const { features, communes = {} } = await api('/data/cadastre.json');
-    parcelLayer = L.geoJSON(null, { renderer: L.canvas({ padding: 0.3 }) });
+    parcelLayer = new ParcelLayer([project.lat, project.lng]);
     for (const feature of features) {
         const id = String(feature.id || feature.properties.id), { type, coordinates } = feature.geometry;
-        const rings = type === 'MultiPolygon' ? coordinates.map(polygon => polygon[0]) : [coordinates[0]];
-        const points = rings.sort((a, b) => b.length - a.length)[0].map(([lng, lat]) => [lat, lng]);
-        const layer = L.polygon((type === 'MultiPolygon' ? coordinates : [coordinates]).map(polygon => polygon.map(ring => ring.map(([lng, lat]) => [lat, lng]))),
-            { renderer: parcelLayer.options.renderer, ...parcelStyle(id) });
-        layer.on('click', () => { if (!getDrawing()) pick('parcel', id); });
-        parcelLayer.addLayer(layer);
-        parcels.set(id, { id, label: parcelLabel(id), points, box: bounds(points), area: Number(feature.properties.contenance) || Math.round(area(points)), town: communes[id.slice(0, 5)] || id.slice(0, 5), properties: feature.properties, layer });
+        const polygons = type === 'MultiPolygon' ? coordinates : [coordinates], turned = ring => ring.map(([lng, lat]) => [lat, lng]);
+        const points = turned(polygons.map(polygon => polygon[0]).sort((a, b) => b.length - a.length)[0]);
+        parcelLayer.add(id, polygons.flat());
+        parcels.set(id, { id, label: parcelLabel(id), points, rings: polygons.flat().map(turned), box: bounds(points), area: Number(feature.properties.contenance) || Math.round(area(points)), town: communes[id.slice(0, 5)] || id.slice(0, 5), properties: feature.properties });
     }
+    parcelLayer.setLook(parcelLook());
+    parcelLayer.setMarked(highlighted);
+    map.on('click', ({ originalEvent }) => {
+        if (getDrawing() || !parcelsVisible || originalEvent.target.closest?.('.leaflet-interactive:not(.centre)')) return; // a drawing is on top
+        const { lat, lng } = map.mouseEventToLatLng(originalEvent); // on the project's marker, Leaflet would give the marker's own position
+        for (const p of parcels.values()) if (p.rings.reduce((inside, ring) => contains(ring, lat, lng) ? !inside : inside, false)) { pick('parcel', p.id); return; }
+    });
     if (parcelsVisible) parcelLayer.addTo(map);
 }
 export function setParcelsVisible(visible) {
@@ -204,11 +208,7 @@ export function renderDrawings(state) {
 
     const before = highlighted;
     highlighted = state.highlighted;
-    for (const id of new Set([...before, ...highlighted])) if (before.has(id) !== highlighted.has(id)) {
-        const layer = parcels.get(id)?.layer;
-        layer?.setStyle(parcelStyle(id));
-        if (highlighted.has(id) && parcelsVisible) layer?.bringToFront();
-    }
+    if (before.size !== highlighted.size || [...highlighted].some(id => !before.has(id))) parcelLayer?.setMarked(highlighted);
 }
 
 let selection = null;
@@ -217,7 +217,7 @@ export function select(points, kind) { // outlines what the panel is about; null
     selection = null;
     if (!points) return;
     const style = { pane: 'selection', color: '#e8720c', interactive: false };
-    selection = kind === 'place' ? L.circleMarker(points[0], { ...style, radius: 23, weight: 4, fillOpacity: 0.15 })
+    selection = kind === 'place' ? L.marker(points[0], { ...style, icon: L.divIcon({ className: 'map-ring', iconSize: [50, 50] }), keyboard: false })
         : kind === 'line' ? L.polyline(points, { ...style, weight: 12, opacity: 0.6 }) : L.polygon(points, { ...style, weight: 6, opacity: 0.9, fillOpacity: 0.1 });
     selection.addTo(map);
     keepVisible(points);

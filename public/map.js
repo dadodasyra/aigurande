@@ -114,8 +114,8 @@ function setupButtons() {
     byId('table-view').addEventListener('leave', () => { closeTable(); mark(); });
     byId('zoom-in').innerHTML = icon('zoomIn');
     byId('zoom-out').innerHTML = icon('zoomOut');
-    byId('zoom-in').onclick = () => view.map.zoomIn();
-    byId('zoom-out').onclick = () => view.map.zoomOut();
+    byId('zoom-in').onclick = () => view.zoomBy(1);
+    byId('zoom-out').onclick = () => view.zoomBy(-1);
     byId('recentre-btn').innerHTML = icon('recentre');
     byId('recentre-btn').onclick = view.recentre;
     view.setupLocation(byId('locate-btn'));
