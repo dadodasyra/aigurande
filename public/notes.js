@@ -25,7 +25,7 @@ function loadNotes(parcelId) {
     if(editPublicBtn) editPublicBtn.disabled = true;
 
     // Load Public Note
-    fetch(`/api/public-note/${parcelId}`)
+    fetch(window.BASE_PATH + `/api/public-note/${parcelId}`)
         .then(res => {
             if(!res.ok) throw new Error('Failed to fetch public note');
             return res.json();
@@ -70,7 +70,7 @@ function loadNotes(parcelId) {
     }
 
     // Load Individual Notes
-    fetch(`/api/notes/${parcelId}`, { headers })
+    fetch(window.BASE_PATH + `/api/notes/${parcelId}`, { headers })
         .then(res => {
             if(!res.ok) throw new Error('Failed to fetch private notes');
             return res.json();
@@ -152,7 +152,7 @@ function savePublicNote() {
     if (!token) return;
     const content = document.getElementById('public-note-input').value;
 
-    fetch(`/api/public-note/${currentParcelId}`, {
+    fetch(window.BASE_PATH + `/api/public-note/${currentParcelId}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -173,7 +173,7 @@ function savePublicNote() {
 window.editIndividualNote = function(noteId, oldContent) {
     customPrompt("Modifier votre message :", oldContent, (newContent) => {
         if (newContent !== null && newContent.trim() !== '') {
-            fetch(`/api/notes/${noteId}`, {
+            fetch(window.BASE_PATH + `/api/notes/${noteId}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -190,7 +190,7 @@ window.editIndividualNote = function(noteId, oldContent) {
 
 window.deleteIndividualNote = function(noteId) {
     customConfirm("Voulez-vous vraiment supprimer ce message personnel ?", () => {
-        fetch(`/api/notes/${noteId}`, {
+        fetch(window.BASE_PATH + `/api/notes/${noteId}`, {
             method: 'DELETE',
             headers: {
                 'Authorization': 'Bearer ' + token
@@ -220,7 +220,7 @@ document.getElementById('add-note-btn').addEventListener('click', () => {
         return;
     }
 
-    fetch(`/api/notes/${currentParcelId}`, {
+    fetch(window.BASE_PATH + `/api/notes/${currentParcelId}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -259,7 +259,7 @@ async function syncOfflineNotes() {
 
     for(let note of backupQueue) {
         try {
-            await fetch(`/api/notes/${note.parcelId}`, {
+            await fetch(window.BASE_PATH + `/api/notes/${note.parcelId}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

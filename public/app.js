@@ -1,4 +1,4 @@
-window.BASE_PATH = window.location.pathname.replace(/\/$/, "");
+window.BASE_PATH = window.location.pathname.replace(/\/[^\/]*$/, "");
 
 let map;
 let geojsonLayer;
@@ -197,7 +197,7 @@ function initMap() {
     L.control.zoom({ position: 'topleft' }).addTo(map);
 
     // Load GeoJSON
-    fetch('/assets/merged_crozon_aigurande_pdb.json') //Data downloaded and compiled from https://cadastre.data.gouv.fr/bundler/cadastre-etalab/communes/26249/geojson/parcelles
+    fetch(window.BASE_PATH + '/assets/merged_crozon_aigurande_pdb.json') //Data downloaded and compiled from https://cadastre.data.gouv.fr/bundler/cadastre-etalab/communes/26249/geojson/parcelles
         .then(response => response.json())
         .then(data => {
             geojsonLayer = L.geoJSON(data, {
@@ -486,7 +486,7 @@ window.openCommentsModal = function(entityType, id, label) {
             return;
         }
 
-        fetch(`/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
+        fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(currentCommentsEntityRef)}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -517,7 +517,7 @@ window.closeCommentsModal = function() {
 
 window.deleteComment = function(commentId) {
     if (!token) return;
-    fetch(`/api/comments/${commentId}`, {
+    fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
         method: 'DELETE',
         headers: { 'Authorization': 'Bearer ' + token }
     })
@@ -534,7 +534,7 @@ window.editComment = function(commentId, currentContent) {
         const content = String(newContent || '').trim();
         if (!content) return;
 
-        fetch(`/api/comments/${commentId}`, {
+        fetch(window.BASE_PATH + `/api/comments/${commentId}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -551,7 +551,7 @@ window.editComment = function(commentId, currentContent) {
 }
 
 function loadComments(entityRef) {
-    fetch(`/api/comments/${encodeURIComponent(entityRef)}`)
+    fetch(window.BASE_PATH + `/api/comments/${encodeURIComponent(entityRef)}`)
         .then(res => {
             if (!res.ok) throw new Error('Comment load failed');
             return res.json();

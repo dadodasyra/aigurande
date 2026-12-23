@@ -73,7 +73,7 @@ document.getElementById('login-form').addEventListener('submit', function(e) {
     const u = document.getElementById('username').value;
     const p = document.getElementById('password').value;
     
-    fetch('/api/login', {
+    fetch(window.BASE_PATH + '/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: u, password: p })
@@ -100,7 +100,7 @@ document.getElementById('admin-form').addEventListener('submit', function(e) {
     const u = document.getElementById('new-username').value;
     const p = document.getElementById('new-password').value;
 
-    fetch('/api/users', {
+    fetch(window.BASE_PATH + '/api/users', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
