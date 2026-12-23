@@ -220,9 +220,10 @@ dialog .row.end { margin-top: 4px; }
 /* what is drawn on the map */
 .map-label { width: 0 !important; height: 0 !important; pointer-events: none !important; }
 .map-label span { position: absolute; transform: translate(-50%, -50%) rotate(var(--angle)) scale(var(--map-scale, 1)); white-space: nowrap; font-weight: 600; font-size: 16px; color: var(--c); filter: brightness(.65); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
-.map-place { display: grid !important; place-items: center; border: 2px solid #fff; border-radius: 50%; background: var(--ink); color: #fff; box-shadow: var(--shadow); }
+.map-place .pin { display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; background: var(--ink); color: #fff; box-shadow: var(--shadow); transform: scale(.7); }
 .map-place .icon { width: 17px; height: 17px; }
-.map-place.centre { background: var(--danger); }
+.near .map-place .pin, .map-place.centre .pin { transform: none; }
+.map-place.centre .pin { background: var(--danger); }
 .map-place b { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); display: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 4px; font-size: 13px; font-weight: 600; color: var(--ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; }
 .near .map-place b, .map-place.centre b { display: block; }
 .map-handle { display: grid !important; place-items: center; }

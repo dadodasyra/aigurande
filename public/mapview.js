@@ -57,7 +57,7 @@ export function setupMap(p) {
         .on('click', () => { if (!getDrawing()) toast(p.marker); });
     return map;
 }
-const placeMark = (char, name, className = '') => L.divIcon({ className: 'map-place ' + className, iconSize: [30, 30], html: placeIcon(char) + (name ? `<b>${esc(name)}</b>` : '') });
+const placeMark = (char, name, className = '') => L.divIcon({ className: 'map-place ' + className, iconSize: [30, 30], html: `<span class="pin">${placeIcon(char)}</span>` + (name ? `<b>${esc(name)}</b>` : '') });
 
 function hiddenBy(panel) { // the part of the map covered by the side panel or the bottom sheet
     if (panel.hidden) return { paddingTopLeft: [30, 30], paddingBottomRight: [30, 30] };
