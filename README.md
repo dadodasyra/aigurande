@@ -31,13 +31,17 @@ Une application cartographique web interactive permettant de visualiser des donn
    ```bash
    npm install
    ```
-3. Démarrez le serveur (il va automatiquement créer le fichier `database.sqlite` s'il n'existe pas) :
+3. Copiez `.env.example` vers `.env` et remplissez `SECRET_KEY` et `DEFAULT_ADMIN_PASSWORD`.
+4. Démarrez le serveur (il va automatiquement créer le fichier `database.sqlite` s'il n'existe pas) :
    ```bash
    npm start
    ```
-4. Ouvrez votre navigateur et accédez à [http://localhost:3000](http://localhost:3000) (ou via l'adresse IP locale de l'ordinateur hébergeur si vous consultez avec votre téléphone).
+5. Ouvrez votre navigateur et accédez à [http://localhost:3000](http://localhost:3000) (ou via l'adresse IP locale de l'ordinateur hébergeur si vous consultez avec votre téléphone).
 
-*(Le premier compte par défaut pour lancer vos notes est **Nom d'utilisateur :** `admin` avec le **Mot de passe :** `admin123`).* Vous pourrez ensuite en créer des nouveaux en cliquant sur l'engrenage "⚙️" apparu en haut à droite !
+*(Le premier compte est **Nom d'utilisateur :** `admin`, avec le mot de passe choisi dans `.env`).* Vous pourrez ensuite en créer des nouveaux en cliquant sur l'engrenage "⚙️" apparu en haut à droite !
+
+### Mise en production
+Un push sur `master` (Aigurande) ou `heissenstein` (Camp du Heissenstein) vérifie puis déploie automatiquement l'application correspondante. Voir [AGENTS.md](AGENTS.md).
 
 ## Crédits
 Ce projet a été intégralement pensé et développé par Intelligence Artificielle, via **GitHub Copilot** propulsé par le modèle **Gemini 3.1 Pro**.
