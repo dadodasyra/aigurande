@@ -8,7 +8,7 @@ function loadNotes(parcelId) {
     const editPublicBtn = document.getElementById('edit-public-btn');
     
     // Check Cache for Public Note
-    const cachedPublic = localStorage.getItem('publicNote_' + parcelId);
+    const cachedPublic = appStorage.getItem('publicNote_' + parcelId);
     if(cachedPublic) {
         try {
             let data = JSON.parse(cachedPublic);
@@ -35,14 +35,14 @@ function loadNotes(parcelId) {
             if(editPublicBtn) editPublicBtn.disabled = false;
             
             if (data.content) {
-                localStorage.setItem('publicNote_' + parcelId, JSON.stringify(data));
+                appStorage.setItem('publicNote_' + parcelId, JSON.stringify(data));
                 let dateStr = formatCommentDate(data.updated_at);
                 let authorStr = data.username ? ` par <strong>${data.username}</strong>` : '';
                 publicDisplay.innerHTML = `<p style="white-space: pre-wrap; margin:0 0 10px 0;">${data.content}</p>
                                      <small style="color: gray;">Modifié${authorStr} le ${dateStr}</small>`;
                 publicInput.value = data.content;
             } else {
-                localStorage.removeItem('publicNote_' + parcelId);
+                appStorage.removeItem('publicNote_' + parcelId);
                 publicDisplay.innerText = 'Aucune note publique.';
                 publicInput.value = '';
             }
@@ -56,7 +56,7 @@ function loadNotes(parcelId) {
     const individualContainer = document.getElementById('individual-notes');
 
     // Check Cache for Individual Notes
-    const cachedPrivate = localStorage.getItem('privateNotes_' + parcelId);
+    const cachedPrivate = appStorage.getItem('privateNotes_' + parcelId);
     let hasLoadedPrivateCache = false;
     if(cachedPrivate) {
         try {
@@ -76,7 +76,7 @@ function loadNotes(parcelId) {
             return res.json();
         })
         .then(data => {
-            localStorage.setItem('privateNotes_' + parcelId, JSON.stringify(data));
+            appStorage.setItem('privateNotes_' + parcelId, JSON.stringify(data));
             clientLog('Individual notes fetched');
             displayIndividualNotes(data, parcelId, individualContainer);
         })
@@ -245,7 +245,7 @@ document.getElementById('add-note-btn').addEventListener('click', () => {
 function queueOfflineNote(parcelId, content, type) {
     clientLog(`Queuing offline note for parcel: ${parcelId}`);
     offlineNotesQueue.push({ parcelId, content, type, username: currentUser });
-    localStorage.setItem('offlineNotes', JSON.stringify(offlineNotesQueue));
+    appStorage.setItem('offlineNotes', JSON.stringify(offlineNotesQueue));
     loadNotes(parcelId); // refresh view to show offline badge
 }
 
@@ -255,7 +255,7 @@ async function syncOfflineNotes() {
     clientLog(`Syncing ${offlineNotesQueue.length} offline notes...`);
     const backupQueue = [...offlineNotesQueue];
     offlineNotesQueue = [];
-    localStorage.removeItem('offlineNotes');
+    appStorage.removeItem('offlineNotes');
 
     for(let note of backupQueue) {
         try {
@@ -274,7 +274,7 @@ async function syncOfflineNotes() {
             offlineNotesQueue.push(note);
         }
     }
-    localStorage.setItem('offlineNotes', JSON.stringify(offlineNotesQueue));
+    appStorage.setItem('offlineNotes', JSON.stringify(offlineNotesQueue));
     if(currentParcelId) loadNotes(currentParcelId);
 }
 

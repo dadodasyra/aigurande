@@ -1,14 +1,22 @@
+window.appStorage = (function () {
+    const P = 'heissenstein:';
+    return {
+        getItem: k => localStorage.getItem(P + k),
+        setItem: (k, v) => localStorage.setItem(P + k, v),
+        removeItem: k => localStorage.removeItem(P + k)
+    };
+})();
 window.BASE_PATH = window.location.pathname.replace(/\/[^\/]*$/, "");
 
 let map;
 let geojsonLayer;
 let currentParcelId = null;
-let token = localStorage.getItem('token') || null;
-let currentUser = localStorage.getItem('username') || null;
+let token = appStorage.getItem('token') || null;
+let currentUser = appStorage.getItem('username') || null;
 
 // Initialization array for offline Notes
-let offlineNotesQueue = JSON.parse(localStorage.getItem('offlineNotes') || '[]');
-let offlineRatingsQueue = JSON.parse(localStorage.getItem('offlineRatings') || '[]');
+let offlineNotesQueue = JSON.parse(appStorage.getItem('offlineNotes') || '[]');
+let offlineRatingsQueue = JSON.parse(appStorage.getItem('offlineRatings') || '[]');
 
 let layersControl;
 
@@ -38,31 +46,32 @@ if (urlParams.has('hidden')) {
     isParcelsHidden = urlParams.get('parcels') === '1';
     
     // Save to localStorage immediately
-    localStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
-    localStorage.setItem('isParcelsHidden', isParcelsHidden ? '1' : '0');
+    appStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
+    appStorage.setItem('isParcelsHidden', isParcelsHidden ? '1' : '0');
     
     // Clean URL
     window.history.replaceState({}, document.title, window.location.pathname);
 } else {
     try {
-        let stored = JSON.parse(localStorage.getItem('hiddenCategories'));
+        let stored = JSON.parse(appStorage.getItem('hiddenCategories'));
         if (Array.isArray(stored)) {
             stored.forEach(c => hiddenCategories.add(c));
         }
     } catch(e) {}
-    isParcelsHidden = localStorage.getItem('isParcelsHidden') === '1';
+    isParcelsHidden = appStorage.getItem('isParcelsHidden') === '1';
 }
 
 //currently as 08/04/2026 it's 232 247m² so 23,22ha sur 30 parcelles
-const highlightedParcelSuffixes = new Set(['C0516', 'C0519', 'C0517', 'C0533', 'C0713', 'C0714', 'C0722', 'C0720', 'C0725', 'C0958', 'C0959', 'C0960', 'C0961', 'C0727', 'C0732']);
+// Parcelles en violet : Nothalten (67337) section 13 (0072 = parcelle du camp) + section 12 n°0004/0005
+const highlightedParcelIds = new Set([
+    ...['0047', '0072', '0061', '0060', '0059', '0058', '0055', '0056', '0057', '0054', '0053', '0052', '0051', '0050', '0049'].map(n => '6733700013' + n),
+    '67337000120004', '67337000120005' // section 12
+]);
 
 function isHighlightedParcelId(parcelId) {
     if (!parcelId) return false;
     const id = String(parcelId);
-    for (const suffix of highlightedParcelSuffixes) {
-        if (id.endsWith(suffix)) return true;
-    }
-    return false;
+    return highlightedParcelIds.has(id);
 }
 
 function formatTime(dateStr) {
@@ -117,7 +126,7 @@ function clientLog(msg) {
 // Initialize the Map
 function initMap() {
     clientLog('Initializing Map');
-    // 46°27'10.2"N 1°51'36.4"E -> 46.4528333, 1.8601111
+    // Camp Scout du Heissenstein (Nothalten 67680) -> 48.3516708, 7.3973128
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors' });
     const ign = L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { maxZoom: 21, maxNativeZoom: 19, attribution: '© IGN' });
@@ -129,7 +138,7 @@ function initMap() {
         attributionControl: false,
         maxZoom: 21,
         layers: [osm] // Couche par défaut
-    }).setView([46.4528333, 1.8601111], 15);
+    }).setView([48.3516708, 7.3973128], 16);
 
     function updateZoomScale(e) {
         if (!map) return;
@@ -151,14 +160,14 @@ function initMap() {
         "Satellite 2": sat2
     };
 
-    const savedLayerName = localStorage.getItem('selectedBaseLayer');
+    const savedLayerName = appStorage.getItem('selectedBaseLayer');
     if (savedLayerName && baseMaps[savedLayerName]) {
         map.removeLayer(osm);
         baseMaps[savedLayerName].addTo(map);
     }
 
     map.on('baselayerchange', function (e) {
-        localStorage.setItem('selectedBaseLayer', e.name);
+        appStorage.setItem('selectedBaseLayer', e.name);
     });
 
     const isMobileViewport = window.innerWidth <= 768;
@@ -190,19 +199,35 @@ function initMap() {
     L.control.scale({ imperial: false }).addTo(map);
 
     // Add Center Marker
-    L.marker([46.4528333, 1.8601111]).addTo(map)
-        .bindPopup("Grange");
+    L.marker([48.3516708, 7.3973128]).addTo(map)
+        .bindPopup("Camp Scout du Heissenstein");
 
     // Zoom control top left
     L.control.zoom({ position: 'topleft' }).addTo(map);
 
+    // Bouton vue 3D (module chargé à la demande)
+    const View3DControl = L.Control.extend({
+        options: { position: 'topleft' },
+        onAdd: function () {
+            const c = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
+            c.innerHTML = '<a href="#" title="Vue 3D" class="v3d-open-btn">3D</a>';
+            L.DomEvent.disableClickPropagation(c);
+            c.querySelector('a').addEventListener('click', e => { e.preventDefault(); window.open3DView(); });
+            return c;
+        }
+    });
+    map.addControl(new View3DControl());
+
+    // Topographie (courbes de niveau)
+    loadTopoLayer();
+
     // Load GeoJSON
-    fetch(window.BASE_PATH + '/assets/merged_crozon_aigurande_pdb.json') //Data downloaded and compiled from https://cadastre.data.gouv.fr/bundler/cadastre-etalab/communes/26249/geojson/parcelles
+    fetch(window.BASE_PATH + '/assets/cadastre_heissenstein_500m.json') //Parcels < 500 m from the camp point, from https://cadastre.data.gouv.fr/data/etalab-cadastre/latest/geojson/communes/67/{67337,67051}/cadastre-{code}-parcelles.json.gz (Nothalten + Blienschwiller)
         .then(response => response.json())
         .then(data => {
             geojsonLayer = L.geoJSON(data, {
                 style: function (feature) {
-                    const isHighlighted = isHighlightedParcelId(feature?.properties?.id);
+                    const isHighlighted = isHighlightedParcelId(feature?.id || feature?.properties?.id);
                     return {
                         color: isHighlighted ? '#a46cff' : '#3388ff',
                         weight: isHighlighted ? 2 : 1,
@@ -241,7 +266,7 @@ function onEachFeature(feature, layer) {
 
 function openPanel(feature) {
     currentParcelId = feature.id;
-    const shortId = currentParcelId.replace(/^360(?:61|01)000/, '');
+    const shortId = String(currentParcelId).slice(-4);
     document.getElementById('panel-title').innerText = `Parcelle ${shortId}`;
 
     // Display properties
@@ -340,7 +365,7 @@ window.togglePosition = function(isVisible) {
     }
 }
 
-let offlineLinesQueue = JSON.parse(localStorage.getItem('offlineLines') || '[]');
+let offlineLinesQueue = JSON.parse(appStorage.getItem('offlineLines') || '[]');
 
 window.customPrompt = function(message, defaultValue, callback) {
     document.getElementById('prompt-title').innerText = message;
@@ -752,7 +777,7 @@ window.locateUser = function(e) {
 
 window.recenterMap = function(e) {
     if (e) e.preventDefault();
-    map.setView([46.4528333, 1.8601111], 15);
+    map.setView([48.3516708, 7.3973128], 16);
 }
 
 // Ratings logic
@@ -815,7 +840,7 @@ window.submitGlobalRating = function(entityRef, rating) {
     if (!navigator.onLine) {
         offlineRatingsQueue = offlineRatingsQueue.filter(r => r.entityRef !== entityRef);
         offlineRatingsQueue.push({ entityRef, rating });
-        localStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
+        appStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
         return;
     }
 
@@ -836,7 +861,7 @@ window.submitGlobalRating = function(entityRef, rating) {
     .catch(() => {
         offlineRatingsQueue = offlineRatingsQueue.filter(r => r.entityRef !== entityRef);
         offlineRatingsQueue.push({ entityRef, rating });
-        localStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
+        appStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
     });
 }
 
@@ -844,7 +869,7 @@ window.syncOfflineRatings = async function() {
     if(offlineRatingsQueue.length === 0 || !token) return;
     const queue = [...offlineRatingsQueue];
     offlineRatingsQueue = [];
-    localStorage.removeItem('offlineRatings');
+    appStorage.removeItem('offlineRatings');
 
     for (let item of queue) {
         try {
@@ -861,6 +886,139 @@ window.syncOfflineRatings = async function() {
         }
     }
     if (offlineRatingsQueue.length > 0) {
-        localStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
+        appStorage.setItem('offlineRatings', JSON.stringify(offlineRatingsQueue));
     }
 }
+
+
+// Carte des pentes (topoexport, IGN RGE Alti 1 m) : dégradé continu vert (plat) -> jaune -> rouge (raide).
+// topo_pente_500m_raw.png = pente brute (gris = degrés x degScale, 1 m/pixel, 500 m autour du camp),
+// colorée dans le navigateur pour que le curseur de la légende puisse changer le seuil "rouge".
+function slopeHsl(t) {
+    return [120 * (1 - t), 0.85, 0.40 + 0.08 * Math.sin(Math.PI * t)];
+}
+function slopeColorCss(t) {
+    const [h, sa, l] = slopeHsl(t);
+    return 'hsl(' + Math.round(h) + ', ' + Math.round(sa * 100) + '%, ' + Math.round(l * 100) + '%)';
+}
+function hslToRgb(h, sa, l) {
+    const c = (1 - Math.abs(2 * l - 1)) * sa, hp = h / 60, x = c * (1 - Math.abs(hp % 2 - 1)), m = l - c / 2;
+    const [r, g, b] = hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : [0, c, x];
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+function loadTopoLayer() {
+    const pane = map.createPane('topoPane');
+    pane.style.zIndex = 350;            // sous les parcelles (overlayPane = 400)
+    pane.style.pointerEvents = 'none';  // ne bloque jamais les clics sur la carte
+
+    const SLIDER_MIN = 5, SLIDER_MAX = 45, OPACITY = 0.6;
+
+    fetch(window.BASE_PATH + '/assets/topo_pente_500m.json')
+        .then(r => r.json())
+        .then(meta => new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve({ meta, img });
+            img.onerror = reject;
+            img.src = window.BASE_PATH + '/assets/topo_pente_500m_raw.png';
+        }))
+        .then(({ meta, img }) => {
+            const w = img.naturalWidth, h = img.naturalHeight;
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0);
+            const src = ctx.getImageData(0, 0, w, h).data;
+            const slopeVal = new Uint8Array(w * h);
+            const alpha = new Uint8Array(w * h);
+            const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2, feather = meta.featherPx || 8;
+            for (let y = 0, i = 0; y < h; y++) {
+                for (let x = 0; x < w; x++, i++) {
+                    slopeVal[i] = src[i * 4];
+                    const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+                    alpha[i] = Math.round(255 * OPACITY * Math.max(0, Math.min(1, (R - d) / feather)));
+                }
+            }
+            const out = ctx.createImageData(w, h);
+            const scale = meta.degScale || 4;
+
+            const saved = parseFloat(appStorage.getItem('slopeMaxDeg'));
+            let maxDeg = Number.isFinite(saved) ? Math.min(SLIDER_MAX, Math.max(SLIDER_MIN, saved)) : (meta.maxDeg || 20);
+
+            let topoLayer = null, currentUrl = null, rendering = false, pending = false;
+            function render() {
+                if (rendering) { pending = true; return; }
+                rendering = true; pending = false;
+                const lut = [];
+                for (let v = 0; v < 256; v++) lut.push(hslToRgb(...slopeHsl(Math.min(1, v / scale / maxDeg))));
+                const o = out.data;
+                for (let i = 0, j = 0; i < slopeVal.length; i++, j += 4) {
+                    const c = lut[slopeVal[i]];
+                    o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = alpha[i];
+                }
+                ctx.putImageData(out, 0, 0);
+                canvas.toBlob(blob => {
+                    const url = URL.createObjectURL(blob);
+                    if (topoLayer) topoLayer.setUrl(url);
+                    else topoLayer = initLayer(url);
+                    if (currentUrl) setTimeout(((u) => () => URL.revokeObjectURL(u))(currentUrl), 1000);
+                    currentUrl = url;
+                    rendering = false;
+                    if (pending) render();
+                });
+            }
+
+            const pct = d => Math.round(100 * Math.tan(d * Math.PI / 180)) + '%';
+            const SlopeLegend = L.Control.extend({
+                options: { position: 'topleft' },
+                onAdd: function () {
+                    const div = L.DomUtil.create('div', 'leaflet-control topo-legend');
+                    const stops = [];
+                    for (let i = 0; i <= 10; i++) stops.push(slopeColorCss(i / 10) + ' ' + (i * 10) + '%');
+                    div.innerHTML = '<div class="topo-legend-title">Pente</div>'
+                        + '<div class="topo-legend-bar" style="background:linear-gradient(to right,' + stops.join(',') + ')"></div>'
+                        + '<div class="topo-legend-scale"><span>0°</span><span class="tl-mid"></span><span class="tl-max"></span></div>'
+                        + '<div class="topo-legend-scale topo-legend-pct"><span>0%</span><span class="tl-mid-pct"></span><span class="tl-max-pct"></span></div>'
+                        + '<label class="topo-legend-slider">Rouge à partir de <b class="tl-val"></b>'
+                        + '<input type="range" min="' + SLIDER_MIN + '" max="' + SLIDER_MAX + '" step="1"></label>';
+                    const input = div.querySelector('input');
+                    const refreshLabels = () => {
+                        const mid = Math.round(maxDeg / 2);
+                        div.querySelector('.tl-mid').textContent = mid + '°';
+                        div.querySelector('.tl-max').textContent = maxDeg + '°+';
+                        div.querySelector('.tl-mid-pct').textContent = pct(mid);
+                        div.querySelector('.tl-max-pct').textContent = pct(maxDeg) + '+';
+                        div.querySelector('.tl-val').textContent = maxDeg + '° (' + pct(maxDeg) + ')';
+                    };
+                    input.value = maxDeg;
+                    refreshLabels();
+                    input.addEventListener('input', () => { maxDeg = parseInt(input.value, 10); refreshLabels(); render(); });
+                    input.addEventListener('change', () => appStorage.setItem('slopeMaxDeg', String(maxDeg)));
+                    L.DomEvent.disableClickPropagation(div);
+                    L.DomEvent.disableScrollPropagation(div);
+                    return div;
+                }
+            });
+            const legend = new SlopeLegend();
+
+            function initLayer(url) {
+                const layer = L.imageOverlay(url, meta.bounds, { pane: 'topoPane', interactive: false, opacity: 1 });
+                layersControl.addOverlay(layer, 'Pentes');
+                map.on('overlayadd', e => { if (e.layer === layer) { appStorage.setItem('topoVisible', '1'); legend.addTo(map); } });
+                map.on('overlayremove', e => { if (e.layer === layer) { appStorage.setItem('topoVisible', '0'); legend.remove(); } });
+                if (appStorage.getItem('topoVisible') !== '0') { layer.addTo(map); legend.addTo(map); }
+                return layer;
+            }
+
+            render();
+        })
+        .catch(err => console.error('Error loading slope layer: ', err));
+}
+
+
+// Vue 3D : three.js + données de l'export topoexport (voir view3d.js), chargée seulement à l'ouverture
+window.open3DView = function () {
+    import(window.BASE_PATH + '/view3d.js')
+        .then(m => m.open3D())
+        .catch(err => { console.error('3D view failed to load', err); });
+};

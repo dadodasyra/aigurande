@@ -216,7 +216,7 @@ window.saveSurface = function() {
         surfaceDataObj.created_at = new Date().toISOString();
 
         offlineSurfacesQueue.push(surfaceDataObj);
-        localStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
+        appStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
 
         window.renderSurfaceLocally(surfaceDataObj);
         executeCancelSurface();
@@ -229,7 +229,7 @@ window.saveSurface = function() {
         let oldId = editingSurfaceData.id;
         if (String(oldId).startsWith('offline_')) {
             offlineSurfacesQueue = offlineSurfacesQueue.filter(i => String(i.id) !== String(oldId));
-            localStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
+            appStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
             removeSurfaceLocally(oldId);
             savePromise = Promise.resolve();
         } else {
@@ -328,7 +328,7 @@ let currentSurfaceType = 'Danger';
 let surfaceRedoStack = [];
 let editingSurfaceData = null;
 let drawnSurfaces = {};
-let offlineSurfacesQueue = JSON.parse(localStorage.getItem('offlineSurfaces') || '[]');
+let offlineSurfacesQueue = JSON.parse(appStorage.getItem('offlineSurfaces') || '[]');
 
 let isLieuMode = false;
 let lieuxDitsLayers = {};
@@ -460,11 +460,11 @@ function updateVisibility() {
 window.toggleCategory = function(type, isVisible) {
     if (type === 'Parcelles') {
         isParcelsHidden = !isVisible;
-        localStorage.setItem('isParcelsHidden', isParcelsHidden ? '1' : '0');
+        appStorage.setItem('isParcelsHidden', isParcelsHidden ? '1' : '0');
     } else {
         if (isVisible) hiddenCategories.delete(type);
         else hiddenCategories.add(type);
-        localStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
+        appStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
     }
     updateVisibility();
     renderLegend(); // update master checkboxes
@@ -476,7 +476,7 @@ window.toggleCategoryGroup = function(groupPrefix, typesString, isVisible) {
         if (isVisible) hiddenCategories.delete(type);
         else hiddenCategories.add(type);
     });
-    localStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
+    appStorage.setItem('hiddenCategories', JSON.stringify(Array.from(hiddenCategories)));
     updateVisibility();
     renderLegend();
 }
@@ -966,7 +966,7 @@ function saveLine() {
         lineDataObj.created_at = new Date().toISOString();
 
         offlineLinesQueue.push(lineDataObj);
-        localStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
+        appStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
 
         window.renderLineLocally(lineDataObj);
         executeCancelDraw();
@@ -980,7 +980,7 @@ function saveLine() {
         let oldId = editingLineData.id;
         if (String(oldId).startsWith('offline_')) {
             offlineLinesQueue = offlineLinesQueue.filter(i => String(i.id) !== String(oldId));
-            localStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
+            appStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
             removeLineLocally(oldId);
             savePromise = Promise.resolve();
         } else {
@@ -1111,7 +1111,7 @@ window.syncOfflineLines = async function() {
     if(offlineLinesQueue.length === 0 || !token) return;
     const backupLineQueue = [...offlineLinesQueue];
     offlineLinesQueue = [];
-    localStorage.removeItem('offlineLines');
+    appStorage.removeItem('offlineLines');
 
     let syncedAny = false;
     for (let line of backupLineQueue) {
@@ -1136,7 +1136,7 @@ window.syncOfflineLines = async function() {
             offlineLinesQueue.push(line);
         }
     }
-    localStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
+    appStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
     if (syncedAny) {
         renderLegend();
         loadSavedLines(); // refresh
@@ -1151,7 +1151,7 @@ function loadSavedLines() {
             data.forEach(line => upsertLineLocally(line, { skipRefresh: true }));
 
             // apply offline lines
-            const offlineLinesQueue = JSON.parse(localStorage.getItem('offlineLines') || '[]');
+            const offlineLinesQueue = JSON.parse(appStorage.getItem('offlineLines') || '[]');
             offlineLinesQueue.forEach(lineData => {
                 upsertLineLocally(lineData, { skipRefresh: true });
             });
@@ -1174,7 +1174,7 @@ window.loadSavedSurfaces = function() {
             if (data.error) return;
             data.forEach(surface => upsertSurfaceLocally(surface, { skipRefresh: true }));
 
-            const offlineQueue = JSON.parse(localStorage.getItem('offlineSurfaces') || '[]');
+            const offlineQueue = JSON.parse(appStorage.getItem('offlineSurfaces') || '[]');
             offlineQueue.forEach(surface => upsertSurfaceLocally(surface, { skipRefresh: true }));
 
             renderLegend();
@@ -1190,7 +1190,7 @@ window.syncOfflineSurfaces = async function() {
     if(offlineSurfacesQueue.length === 0 || !token) return;
     const backupQueue = [...offlineSurfacesQueue];
     offlineSurfacesQueue = [];
-    localStorage.removeItem('offlineSurfaces');
+    appStorage.removeItem('offlineSurfaces');
 
     let syncedAny = false;
     for (let surface of backupQueue) {
@@ -1214,7 +1214,7 @@ window.syncOfflineSurfaces = async function() {
             offlineSurfacesQueue.push(surface);
         }
     }
-    localStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
+    appStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
     if (syncedAny) {
         renderLegend();
         loadSavedSurfaces();
@@ -1222,7 +1222,7 @@ window.syncOfflineSurfaces = async function() {
 }
 
 let surfaceRefreshTimer = null;
-let lastSurfaceEventId = parseInt(localStorage.getItem('lastSurfaceEventId') || '0', 10);
+let lastSurfaceEventId = parseInt(appStorage.getItem('lastSurfaceEventId') || '0', 10);
 if (Number.isNaN(lastSurfaceEventId)) lastSurfaceEventId = 0;
 
 async function refreshSurfaceChanges() {
@@ -1244,7 +1244,7 @@ async function refreshSurfaceChanges() {
             if (change.eventId > lastSurfaceEventId) lastSurfaceEventId = change.eventId;
         });
 
-        localStorage.setItem('lastSurfaceEventId', String(lastSurfaceEventId));
+        appStorage.setItem('lastSurfaceEventId', String(lastSurfaceEventId));
         renderLegend();
         updateVisibility();
     } catch (err) {}
@@ -1257,7 +1257,7 @@ window.startSurfacesAutoRefresh = function() {
 }
 
 let lineRefreshTimer = null;
-let lastLineEventId = parseInt(localStorage.getItem('lastLineEventId') || '0', 10);
+let lastLineEventId = parseInt(appStorage.getItem('lastLineEventId') || '0', 10);
 if (Number.isNaN(lastLineEventId)) lastLineEventId = 0;
 
 async function refreshLineChanges() {
@@ -1279,7 +1279,7 @@ async function refreshLineChanges() {
             if (change.eventId > lastLineEventId) lastLineEventId = change.eventId;
         });
 
-        localStorage.setItem('lastLineEventId', String(lastLineEventId));
+        appStorage.setItem('lastLineEventId', String(lastLineEventId));
         renderLegend();
         updateVisibility();
     } catch (err) {
@@ -1483,7 +1483,7 @@ window.deleteLine = function(lineId) {
     customConfirm('Supprimer ce tracé réseau ?', () => {
         if (String(lineId).startsWith('offline_')) {
             offlineLinesQueue = offlineLinesQueue.filter(i => String(i.id) !== String(lineId));
-            localStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
+            appStorage.setItem('offlineLines', JSON.stringify(offlineLinesQueue));
             removeLineLocally(lineId);
             map.closePopup();
             return;
@@ -1721,7 +1721,7 @@ window.deleteSurface = function(surfaceId) {
     customConfirm('Supprimer cette zone ?', () => {
         if (String(surfaceId).startsWith('offline_')) {
             offlineSurfacesQueue = offlineSurfacesQueue.filter(i => String(i.id) !== String(surfaceId));
-            localStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
+            appStorage.setItem('offlineSurfaces', JSON.stringify(offlineSurfacesQueue));
             removeSurfaceLocally(surfaceId);
             map.closePopup();
             return;

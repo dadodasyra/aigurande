@@ -62,8 +62,8 @@ function closeAdmin() {
 function logout() {
     token = null;
     currentUser = null;
-    localStorage.removeItem('token');
-    localStorage.removeItem('username');
+    appStorage.removeItem('token');
+    appStorage.removeItem('username');
     updateAuthUI();
     if (currentParcelId) loadNotes(currentParcelId);
 }
@@ -97,8 +97,8 @@ document.getElementById('login-form').addEventListener('submit', function(e) {
         if (res.status === 200) {
             token = res.body.token;
             currentUser = res.body.username;
-            localStorage.setItem('token', token);
-            localStorage.setItem('username', currentUser);
+            appStorage.setItem('token', token);
+            appStorage.setItem('username', currentUser);
             document.getElementById('login-error').innerText = '';
             closeLogin();
             updateAuthUI();
