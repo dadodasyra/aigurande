@@ -639,6 +639,7 @@ window.addEventListener('touchmove', (e) => resizePanel(e.touches[0].clientY));
 window.onload = () => {
     initMap();
     updateAuthUI();
+    checkSession();
     syncOfflineNotes(); // Force synchronisation au chargement de la page
 
     map.on('locationfound', onLocationFound);

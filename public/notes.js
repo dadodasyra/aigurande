@@ -259,7 +259,7 @@ async function syncOfflineNotes() {
 
     for(let note of backupQueue) {
         try {
-            await fetch(window.BASE_PATH + `/api/notes/${note.parcelId}`, {
+            const res = await fetch(window.BASE_PATH + `/api/notes/${note.parcelId}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -267,6 +267,7 @@ async function syncOfflineNotes() {
                 },
                 body: JSON.stringify({ content: note.content, type: note.type })
             });
+            if (!res.ok) throw new Error('HTTP ' + res.status); // e.g. expired login: keep the note queued
             clientLog(`Successfully synced queued note for ${note.parcelId}`);
         } catch (e) {
             clientLog(`Failed syncing note for ${note.parcelId}, returning to queue`);

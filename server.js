@@ -242,6 +242,11 @@ app.post('/api/login', (req, res) => {
     });
 });
 
+// Lets the client check that its stored token is still accepted
+app.get('/api/me', authenticateToken, requireAuth, (req, res) => {
+    res.json({ username: req.user.username });
+});
+
 // Get notes for a parcel
 app.get('/api/notes/:parcelId', authenticateToken, (req, res) => {
     const parcelId = req.params.parcelId;

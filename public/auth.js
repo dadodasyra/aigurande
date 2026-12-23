@@ -68,6 +68,20 @@ function logout() {
     if (currentParcelId) loadNotes(currentParcelId);
 }
 
+// A token can stop being valid (expired, or the server key was changed). Without this
+// check the user still looks logged in, but everything they draw is refused and lost.
+function checkSession() {
+    if (!token) return;
+    fetch(window.BASE_PATH + '/api/me', { headers: { 'Authorization': 'Bearer ' + token } })
+        .then(res => {
+            if (res.status !== 401) return;
+            logout();
+            openLogin();
+            document.getElementById('login-error').innerText = 'Votre session a expiré, veuillez vous reconnecter.';
+        })
+        .catch(() => {}); // offline: keep the session
+}
+
 document.getElementById('login-form').addEventListener('submit', function(e) {
     e.preventDefault();
     const u = document.getElementById('username').value;
