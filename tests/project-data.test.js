@@ -45,7 +45,7 @@ describe('a complete project', () => {
         const { features, communes } = json('cadastre.json');
         assert.deepEqual(features.map(f => f.id).sort(), Object.values(PARCELS).sort());
         assert.deepEqual(features.find(f => f.id === PARCELS.far).geometry, cadastre.features.at(-1).geometry);
-        assert.equal(communes['67001'], 'Testville');
+        assert.deepEqual(communes, { 67001: 'Testville' }, 'only the communes that have a parcel here');
     });
 
     test('slopes: 10 % everywhere on a plane that rises by 10 %', () => {

@@ -31,6 +31,17 @@ test('opening the database again keeps what is in it', async () => {
     await db.close();
 });
 
+test('a database from before the areas gets their columns, and keeps its projects', async () => {
+    const file = newFile();
+    let db = await openDatabase(file);
+    await db.run(`INSERT INTO projects (slug, name, marker, lat, lng, radius) VALUES ('one', 'One', 'x', 48, 7, 500)`);
+    for (const column of ['area_lat', 'area_lng', 'area_radius']) await db.exec(`ALTER TABLE projects DROP COLUMN ${column}`);
+    await db.close();
+    db = await openDatabase(file);
+    assert.deepEqual(await db.get('SELECT slug, radius, area_radius FROM projects'), { slug: 'one', radius: 500, area_radius: null });
+    await db.close();
+});
+
 test('shapes recorded with doubled points are corrected, once', async () => {
     const file = newFile();
     let db = await openDatabase(file);

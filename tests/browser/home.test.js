@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { mapReady, soon, useBrowser } = require('../helpers/browser');
 const { ADMIN_PASSWORD } = require('../helpers/site');
+const { at } = require('../helpers/fixtures');
 
 const suite = useBrowser();
 const { test } = suite;
@@ -71,6 +72,39 @@ test('the centre can be typed as coordinates', async open => {
     await page.getByRole('heading', { name: 'Coordonnées' }).waitFor();
     const { lat, lng, radius } = (await suite.site.admin.get('/api/projects')).find(p => p.name === 'Coordonnées');
     assert.deepEqual([lat, lng, radius], [48.0012, 7.0034, 500]);
+});
+
+test('renaming a project', async open => {
+    await suite.site.addProject('named');
+    const page = await open('/', { as: suite.site.admin }), dialog = page.getByRole('dialog');
+    await page.locator('.project', { hasText: 'Projet named' }).getByRole('button').click();
+    await page.getByRole('button', { name: 'Renommer' }).click();
+    assert.equal(await dialog.getByLabel('Nom du repère au centre').inputValue(), 'Repère');
+    await dialog.getByLabel('Nom du projet').fill('Autre <b>nom</b>');
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+    const card = page.locator('.project', { hasText: 'Autre <b>nom</b>' });
+    await card.waitFor();
+    assert.match(await card.getByRole('link').getAttribute('href'), /^named\/$/);
+});
+
+test('changing the area of a project: a circle around the drawings is proposed', async open => {
+    const { admin, addProject } = suite.site;
+    await addProject('area');
+    await admin.post('/area/api/drawings', { kind: 'zone', points: [at(-160, 40), at(-120, 40), at(-120, 60), at(-160, 60)] }); // 200 m around it miss the parcel in the east
+    const page = await open('/', { as: admin }), card = page.locator('.project', { hasText: 'Projet area' }), form = page.locator('#new-project');
+    await card.getByRole('button').click();
+    await page.getByRole('button', { name: 'Changer la zone de travail' }).click();
+    await form.getByText('Environ 4 parcelles, contre 5 aujourd’hui.').waitFor();
+    await form.locator('[name=radius]').fill('500');
+    await form.getByText('Environ 5 parcelles').waitFor();
+    await form.getByRole('button', { name: 'Entourer les dessins' }).click();
+    await form.getByText('Environ 4 parcelles').waitFor();
+    await form.getByRole('button', { name: 'Changer la zone' }).click();
+    await card.getByText('4 parcelles (Testville)').waitFor();
+    // The same form then serves for a new project
+    await page.getByRole('button', { name: 'Nouveau projet' }).click();
+    assert.equal(await form.getByLabel('Nom du projet').isVisible(), true);
+    assert.equal(await form.getByRole('button', { name: 'Entourer les dessins' }).isVisible(), false);
 });
 
 test('removing a project asks first', async open => {

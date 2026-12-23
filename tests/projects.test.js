@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
-const { CENTRE } = require('./helpers/fixtures');
+const { CENTRE, PARCELS, at } = require('./helpers/fixtures');
 const { startSite, until } = require('./helpers/site');
 
 let site, admin;
@@ -19,7 +19,7 @@ test('from its name to a map with slopes and 3D', async () => {
     const { slug } = await create({ name: 'L’Étang du  Grand Bois !', marker: 'Le ponton', icon: '💧' });
     assert.equal(slug, 'l-etang-du-grand-bois');
     const p = await built(slug);
-    assert.deepEqual(p, { slug, name: 'L’Étang du  Grand Bois !', icon: '💧', ...CENTRE, radius: 250, status: 'ready', statusDetail: '5 parcelles (Testville) · 1 bâtiments, 2 arbres' });
+    assert.deepEqual(p, { slug, name: 'L’Étang du  Grand Bois !', icon: '💧', marker: 'Le ponton', ...CENTRE, radius: 250, status: 'ready', statusDetail: '5 parcelles (Testville) · 1 bâtiments, 2 arbres' });
     const details = await admin.get(`/${slug}/api/project`);
     assert.deepEqual([details.marker, details.layers], ['Le ponton', { cadastre: true, slope: true, terrain: true }]);
     assert.deepEqual((await admin.get(`/${slug}/api/state`)).scenarios.map(s => [s.name, s.author]), [['Plan de base', 'admin']]);
@@ -57,6 +57,59 @@ test('a preparation interrupted by a restart starts again', async () => {
     await site.start();
     assert.equal((await built('meme-nom')).status, 'ready');
     assert.ok(fs.existsSync(path.join(site.cwd, 'data/meme-nom/3d/meta.json')));
+});
+
+test('renaming keeps the address, so that links still work', async () => {
+    const { slug } = await site.addProject('old-name');
+    await admin.put('/api/projects/' + slug, { name: ' Nouveau nom ', marker: '' });
+    const { name, marker } = await admin.get(`/${slug}/api/project`);
+    assert.deepEqual([name, marker], ['Nouveau nom', 'Nouveau nom']);
+    assert.equal(await admin.status('PUT', '/api/projects/' + slug, { name: ' ' }), 400);
+    assert.equal(await admin.status('PUT', '/api/projects/unknown', { name: 'x' }), 404);
+});
+
+test('changing the area where parcels are loaded', async t => {
+    const { slug, id } = await site.addProject('area'), url = `/api/projects/${slug}/area`, api = `/${slug}/api`;
+    const circle = (east, north, radius) => { const [lat, lng] = at(east, north); return { lat, lng, radius }; };
+    const change = async area => { await admin.put(url, area); return until(async () => { const p = await find(slug); return p.status === 'ready' && p; }, 'the new area'); };
+    const parcels = async () => (await admin.get(api + '/data/cadastre.json')).features.map(f => f.id).sort();
+    const all = Object.values(PARCELS).sort(), small = circle(-200, 50, 105); // reaches the north-west parcel only
+    await admin.put(`${api}/parcels/${PARCELS.far}/note`, { content: 'à garder' });
+    await admin.post(api + '/drawings', { kind: 'line', points: [at(0, 0), at(50, 0)] });
+
+    await t.test('what it is now, and what is in use', async () => {
+        const { radius, chosen, parcels: used, drawings } = await admin.get(url);
+        assert.deepEqual([radius, chosen, used, drawings.map(d => d.kind)], [500, false, [PARCELS.far], ['line']]);
+        for (const wrong of [{ radius: 300 }, { ...CENTRE, radius: 99 }, { ...CENTRE, radius: 3001 }]) assert.equal(await admin.status('PUT', url, wrong), 400);
+    });
+    await t.test('smaller: parcels in use stay, nothing is downloaded, the first file is kept', async () => {
+        const p = await change(small);
+        assert.deepEqual(await parcels(), [PARCELS.northWest, PARCELS.far].sort());
+        assert.equal(p.statusDetail, '2 parcelles (Testville)');
+        assert.doesNotMatch(site.log, /\[BUILD area\] Cadastre de/);
+        assert.equal(JSON.parse(fs.readFileSync(path.join(site.cwd, 'data/area/cadastre.first.json'))).features.length, 5);
+        const now = await admin.get(url);
+        assert.deepEqual([now.radius, now.chosen, now.lat], [105, true, small.lat]);
+        assert.deepEqual([(await admin.get(api + '/state')).drawings.length, p.lat], [1, CENTRE.lat], 'the drawings and the centre of the project don’t move');
+    });
+    await t.test('a place without parcels changes nothing, and says why', async () => {
+        const p = await change({ lat: 40, lng: 7, radius: 300 });
+        assert.equal(p.statusDetail, 'La zone n’a pas changé : Aucune commune française à cet endroit · 2 parcelles (Testville)');
+        assert.deepEqual([(await parcels()).length, (await admin.get(url)).radius], [2, 105]);
+    });
+    await t.test('larger again: what is missing is downloaded', async () => {
+        assert.equal((await change(circle(0, 0, 300))).statusDetail, '5 parcelles (Testville)');
+        assert.deepEqual(await parcels(), all);
+    });
+    await t.test('one change at a time, and a restart in the middle leaves the project usable', async () => {
+        await site.halt();
+        await site.db(db => db.run(`UPDATE projects SET status = 'updating' WHERE id = ?`, id));
+        await site.start();
+        assert.equal((await find(slug)).status, 'ready');
+        await site.db(db => db.run(`UPDATE projects SET status = 'updating' WHERE id = ?`, id));
+        assert.equal(await admin.status('PUT', url, small), 409);
+        assert.equal(await admin.status('GET', api + '/state'), 200, 'the map works meanwhile');
+    });
 });
 
 test('a removed project is hidden, not erased', async () => {
