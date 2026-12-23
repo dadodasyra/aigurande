@@ -57,7 +57,14 @@ async function smokeTest() {
             const { id } = await db.run(`INSERT INTO projects (slug, name, marker, lat, lng, radius, status) VALUES (?, ?, 'x', 48, 7, 500, 'ready')`, slug, slug);
             await db.run('INSERT INTO scenarios (project_id, name) VALUES (?, ?)', id, 'Base');
         }
+        // Shapes of the first site had every point twice: corrected at the next start, once
+        await db.run(`INSERT INTO drawings (id, project_id, scenario_id, kind, points) VALUES (900, 2, 2, 'line', '[[48,7],[48,7],[48.1,7],[48.1,7]]')`);
+        await db.exec('PRAGMA user_version = 0');
         await db.close();
+        const again = await openDatabase(path.join(cwd, 'database.sqlite'));
+        same('old points corrected', (await again.get('SELECT points FROM drawings WHERE id = 900')).points, '[[48,7],[48.1,7]]');
+        await again.run('DELETE FROM drawings WHERE id = 900');
+        await again.close();
         fs.mkdirSync(path.join(cwd, 'data/one'), { recursive: true });
         fs.writeFileSync(path.join(cwd, 'data/one/cadastre.json'), '{"features":[]}');
         fs.writeFileSync(path.join(cwd, 'data/one/secret.json'), '{}');
@@ -111,6 +118,12 @@ async function smokeTest() {
         const zone = (await post('zone', 'drawings', { kind: 'zone', name: 'z', color: 'javascript:1', points: [[48, 7], [48.1, 7], [48, 7.1]] })).id;
         const place = (await post('place', 'drawings', { kind: 'place', name: 'p', icon: '⛺', points: [[48, 7]] })).id;
         await call('delete', 200, `/one/api/drawings/${place}`, bob, 'DELETE');
+        // Two points at the same place are one, and a zone doesn't repeat its first point
+        const doubled = (await post('zone with doubled points', 'drawings', { kind: 'zone', name: 'd', points: [[48, 7], [48, 7], [48.1, 7], [48.1, 7], [48, 7.1], [48, 7]] })).id;
+        const clean = await openDatabase(path.join(cwd, 'database.sqlite'));
+        same('points kept', JSON.parse((await clean.get('SELECT points FROM drawings WHERE id = ?', doubled)).points), [[48, 7], [48.1, 7], [48, 7.1]]);
+        await clean.run('UPDATE drawings SET hidden = 1 WHERE id = ?', doubled);
+        await clean.close();
         await post('zone without points', 'drawings', { kind: 'zone', points: [[48, 7]] }, bob, 400);
         await post('message', 'messages/parcel:p1', { content: 'hello' });
         const message = (await post('message', `messages/drawing:${zone}`, { content: 'hi' })).id;

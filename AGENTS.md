@@ -5,13 +5,15 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 - **Frontend**: plain HTML/CSS and ES modules in `public/`, with Leaflet and three.js. No build step, no framework, and nothing loaded from a CDN: libraries are in `public/vendor/` (see its README).
   - `/` is `home.html` + `home.js`: project list, project creation, people and access.
   - `/<project>/` is `map.html`, started by `map.js`. `store.js` holds the data, `mapview.js` the Leaflet map, `panels.js` everything the side panel shows, `draw.js` the drawing tool, `table.js` + `xlsx.js` the table and its Excel file, `slope.js` the slope overlay, `wheel.js` the wheel zoom (not Leaflet's own), `geo.js` measures.
-  - `view3d.js` (loaded on demand) has three quality levels. The lowest, `view3d-lite.js`, needs no WebGL: it is for phones that can't open the others. It steps down by itself, and tells the server log why (`[REPORT]`).
+  - `view3d.js` (loaded on demand) has three quality levels. Every device starts with the full one, phones included: don't guess from the type of device. When the 3D is slow, stops, or took the page down the last time, it asks whether to go one level down, and never does it alone. The only exception is the lowest level, `view3d-lite.js`, opened directly when there is no WebGL. Failures go to the server log (`[REPORT]`).
   - `common.js` is shared by both pages: session, `api()`, dialogs, dates, escaping.
 - **Backend**: `server.js` (Express routes), `db.js` (SQLite schema and helpers) and `project-data.js`, a separate process that downloads the map data of a new project.
 - **Nothing is project-specific in the code.** Name, centre, marker and project parcels are in the database; the cadastre, slopes and 3D files are in `data/<project>/`, which is not in git.
 
 ## Data model
 - A project has one or more **scenarios**. Lines, zones and places are rows of `drawings` and belong to one scenario; copying a scenario copies them. What is known about parcels (project parcels, shared notes, ratings, messages) is common to all scenarios.
+- Every drawing has a free-text `category`, which is what "Couches" shows or hides (`groupOf` in `mapview.js`). For places it is optional: without one they are grouped by symbol.
+- Shapes never have two points at the same place, and zones don't repeat their first point (`withoutDoubles` in `db.js`). Corrections of existing data go in `correct()`, once each, counted by `user_version`.
 - Messages and ratings point to `parcel:<id>` or `drawing:<id>`.
 - **Nothing is erased**: deleting sets `hidden` or `archived`, and editing a drawing keeps its previous version as a hidden row.
 - `projects.revision` grows with every change. Open maps poll `/state` every 4 seconds with the revision they have. Declare routes that change something with `change()` in `server.js`, which does that.

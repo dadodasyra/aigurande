@@ -35,8 +35,9 @@
 .v3d-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); flex: none; }
 
 .v3d-message { top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(340px, calc(100% - 40px)); padding: 14px 18px; text-align: center; }
-.v3d-message .btn { display: flex; margin: 12px auto 0; min-height: 44px; }
-.v3d-note { left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: max-content; max-width: min(440px, calc(100% - 20px)); margin: 0; padding: 10px 14px; font-size: 15px; }
+.v3d-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.v3d-choices .btn { min-height: 44px; }
+.v3d-note { z-index: 1; text-align: center; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: max-content; max-width: min(440px, calc(100% - 20px)); margin: 0; padding: 10px 14px; font-size: 15px; }
 
 /* While drawing, the bottom of the screen belongs to the drawing bar */
 #view3d.drawing .v3d-tools [data-do=zone] { display: none; }

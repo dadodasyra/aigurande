@@ -1,6 +1,6 @@
 // The 2D map: backgrounds, parcels, slopes, drawings, position of the user
 import * as L from './vendor/leaflet.js';
-import { icon, placeIcon } from './icons.js';
+import { icon, placeIcon, placeLabel } from './icons.js';
 import { api, esc, projectStorage, toast } from './common.js';
 import { area, bounds, contains, labelAngle, labelPoint, samples } from './geo.js';
 import { getDrawing } from './draw.js';
@@ -152,7 +152,9 @@ export function setSlopeVisible(visible) {
 }
 
 // ---------- drawings ----------
-export const groupOf = d => d.kind === 'place' ? 'place' : `${d.kind}:${d.category}`;
+// Places without a category go by their symbol
+export const groupName = d => d.category || (d.kind === 'place' ? placeLabel(d.icon) : '');
+export const groupOf = d => `${d.kind}:${groupName(d)}`;
 let hidden = new Set(JSON.parse(projectStorage.getItem('hiddenGroups') || '[]'));
 export const isVisible = drawing => !hidden.has(groupOf(drawing));
 export const isGroupHidden = group => hidden.has(group);

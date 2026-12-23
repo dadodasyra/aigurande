@@ -1,5 +1,5 @@
 // The panel beside the map (a sheet at the bottom on phones) and everything it can show
-import { icon, placeIcon, placeLabel } from './icons.js';
+import { PLACE_ICONS, icon, placeIcon, placeLabel } from './icons.js';
 import { BASE, ask, esc, formatDate, hectares, metres, number, openMenu, plural, projectStorage, session, shareLink, toast } from './common.js';
 import { area, pathLength } from './geo.js';
 import { getDrawing, startDrawing } from './draw.js';
@@ -167,7 +167,7 @@ function drawingContent(id) {
     if (!d) return null;
     const ref = 'drawing:' + d.id, kind = KINDS[d.kind], zone = d.kind === 'zone', mean = zone ? view.meanSlope(JSON.stringify(d.points), d.points) : null;
     return {
-        title: nameOf(d), subtitle: [kind.one, d.name && d.kind !== 'place' ? d.category : d.kind === 'place' ? placeLabel(d.icon) : '', measures(d)].filter(Boolean).join(' · '),
+        title: nameOf(d), subtitle: [kind.one, d.kind === 'place' ? d.category || placeLabel(d.icon) : d.name && d.category, measures(d)].filter(Boolean).join(' · '),
         html: `<section class="block">
             ${d.description ? `<p class="written">${esc(d.description)}</p>` : ''}
             <div class="row">${stars(ref, store.state.ratings[ref] || 0)}</div>
@@ -200,7 +200,7 @@ async function reshape(d) {
 
 // ---------- adding, and the form ----------
 const COLORS = { red: 'Rouge', '#e8720c': 'Orange', '#d9a800': 'Jaune', green: 'Vert', blue: 'Bleu', '#7a4fd0': 'Violet', '#8a5a33': 'Marron', '#37474f': 'Gris' };
-const USUAL = { zone: { Terrain: 'red', 'Végétation': 'green', Eau: 'blue' }, line: { 'Électricité': 'red', Eau: 'blue', 'Télécom': 'green' } };
+const USUAL = { zone: { Terrain: 'red', 'Végétation': 'green', Eau: 'blue' }, line: { 'Électricité': 'red', Eau: 'blue', 'Télécom': 'green' }, place: { Eau: '', 'Électricité': '', Sanitaires: '', 'Accès': '' } };
 const pen = document.createElement('canvas').getContext('2d');
 export function hex(color) { pen.fillStyle = '#a8281c'; pen.fillStyle = color; return pen.fillStyle; }
 function categories(kind) { // the usual ones and those already used in the project, with their colour
@@ -221,10 +221,10 @@ export async function add(kind, before = () => {}) {
     close();
     const points = await startDrawing({ kind });
     before();
-    if (points) openForm({ kind, points, name: '', category: Object.keys(USUAL[kind] || {})[0] || '', color: 'red', icon: '📌', description: '' }, null);
+    if (points) openForm({ kind, points, name: '', category: kind === 'place' ? '' : Object.keys(USUAL[kind])[0], color: 'red', icon: '📌', description: '' }, null);
 }
 function openForm(d, id) {
-    const draft = { ...d }, kind = KINDS[d.kind], known = d.kind === 'place' ? {} : categories(d.kind);
+    const draft = { ...d }, kind = KINDS[d.kind], known = categories(d.kind);
     if (id === null && known[draft.category]) draft.color = known[draft.category];
     const show = () => { // the shape on the map follows the form
         view.hideWhileEditing(id);
@@ -237,14 +237,14 @@ function openForm(d, id) {
     const setSymbol = char => { draft.icon = char; panel.querySelector('.symbols').innerHTML = symbols(); show(); };
     const colors = () => Object.entries(COLORS).map(([c, label]) => `<button type="button" data-act="color" data-c="${c}" style="--c:${c}" aria-label="${label}" aria-pressed="${hex(c) === hex(draft.color)}"></button>`).join('')
         + `<input type="color" data-act="otherColor" data-on="input" value="${hex(draft.color)}" aria-label="Autre couleur" title="Autre couleur">`;
-    const chips = () => Object.entries(known).map(([name, color]) => `<button type="button" class="chip" data-act="category" data-k="${esc(name)}" aria-pressed="${name === draft.category}"><i class="swatch" style="--c:${esc(color)}"></i>${esc(name)}</button>`).join('');
+    const chips = () => Object.entries(known).map(([name, color]) => `<button type="button" class="chip" data-act="category" data-k="${esc(name)}" aria-pressed="${name === draft.category}">${d.kind === 'place' ? '' : `<i class="swatch" style="--c:${esc(color)}"></i>`}${esc(name)}</button>`).join('');
     open('form', () => ({
         form: true, title: id === null ? { zone: 'Nouvelle zone', line: 'Nouveau tracé', place: 'Nouveau lieu' }[d.kind] : 'Modifier', subtitle: [kind.one, measures(d)].filter(Boolean).join(' · '),
         html: `<form class="stack" data-act="save" data-on="submit">
             <label class="field">Nom <input name="name" maxlength="200" value="${esc(draft.name)}" ${d.kind === 'place' ? 'required' : ''}></label>
-            ${d.kind === 'place' ? `<div class="field">Symbole<div class="symbols">${symbols()}</div></div>`
-            : `<div class="field">Catégorie<div class="chips">${chips()}</div><input name="category" maxlength="80" value="${esc(draft.category)}" placeholder="Ou une autre catégorie" data-act="typed" data-on="input" aria-label="Catégorie"></div>
-                <div class="field">Couleur<div class="colors">${colors()}</div></div>`}
+            ${d.kind === 'place' ? `<div class="field">Symbole<div class="symbols">${symbols()}</div></div>` : ''}
+            <div class="field">Catégorie<div class="chips">${chips()}</div><input name="category" maxlength="80" value="${esc(draft.category)}" placeholder="Ou une autre catégorie" data-act="typed" data-on="input" aria-label="Catégorie"></div>
+            ${d.kind === 'place' ? '' : `<div class="field">Couleur<div class="colors">${colors()}</div></div>`}
             <label class="field">Description <textarea name="description" maxlength="5000">${esc(draft.description)}</textarea></label>
             <div class="row end"><button type="button" class="btn" data-act="cancel">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`,
         actions: {
@@ -254,11 +254,10 @@ function openForm(d, id) {
             otherColor: input => { draft.color = input.value; show(); },
             category: button => {
                 read();
-                draft.category = button.dataset.k;
-                draft.color = known[draft.category];
+                draft.category = d.kind === 'place' && draft.category === button.dataset.k ? '' : button.dataset.k; // a place can have none
                 panel.querySelector('[name=category]').value = draft.category;
                 panel.querySelector('.chips').innerHTML = chips();
-                panel.querySelector('.colors').innerHTML = colors();
+                if (d.kind !== 'place') { draft.color = known[draft.category]; panel.querySelector('.colors').innerHTML = colors(); }
                 show();
             },
             typed: input => { draft.category = input.value.trim(); panel.querySelector('.chips').innerHTML = chips(); },
@@ -266,7 +265,7 @@ function openForm(d, id) {
             save: () => {
                 read();
                 const { name, category, color, description, icon: symbol } = draft;
-                const fields = d.kind === 'place' ? { name: name.trim(), icon: symbol, description: description.trim() } : { name: name.trim(), category: category.trim(), color, description: description.trim() };
+                const fields = d.kind === 'place' ? { name: name.trim(), category: category.trim(), icon: symbol, description: description.trim() } : { name: name.trim(), category: category.trim(), color, description: description.trim() };
                 done();
                 if (id === null) showDrawing(store.addDrawing({ kind: d.kind, points: d.points, ...fields }));
                 else { store.editDrawing(id, fields); showDrawing(id); }
@@ -284,10 +283,15 @@ export function openLayers() {
         const s = store.state, groups = new Map();
         for (const d of s.drawings) { const key = view.groupOf(d); groups.set(key, [...(groups.get(key) || []), d]); }
         const section = kind => {
-            const mine = [...groups].filter(([, list]) => list[0].kind === kind).sort((a, b) => a[1][0].category.localeCompare(b[1][0].category, 'fr'));
-            return mine.length ? `<section class="block"><h3>${KINDS[kind].many}</h3>${mine.map(([key, list]) => `<div class="group-line">
+            const mine = [...groups].filter(([, list]) => list[0].kind === kind).sort(([, [a]], [, [b]]) => !view.groupName(a) - !view.groupName(b) || view.groupName(a).localeCompare(view.groupName(b), 'fr'));
+            const some = mine.some(([key]) => !view.isGroupHidden(key)), title = mine.length < 2 ? `<h3>${KINDS[kind].many}</h3>`
+                : `<h3><label class="check"><input type="checkbox" data-act="kind" data-on="change" data-kind="${kind}" ${some ? 'checked' : ''}>${KINDS[kind].many}</label></h3>`;
+            // A symbol of one's own has no name: the names of its places tell more
+            const groupLabel = list => list[0].kind === 'place' && !list[0].category && !PLACE_ICONS[list[0].icon] ? list.map(nameOf).join(', ') : view.groupName(list[0]) || 'Sans catégorie';
+            const symbol = list => list.every(d => d.icon === list[0].icon) ? placeIcon(list[0].icon) : icon('place');
+            return mine.length ? `<section class="block">${title}${mine.map(([key, list]) => `<div class="group-line">
                 <label class="check"><input type="checkbox" data-act="group" data-on="change" data-key="${esc(key)}" ${view.isGroupHidden(key) ? '' : 'checked'}>
-                ${kind === 'place' ? icon('place') : `<i class="swatch ${kind}" style="--c:${esc(list[0].color || 'red')}"></i>`}<span>${esc(kind === 'place' ? 'Tous les lieux' : list[0].category || 'Sans catégorie')} <span class="muted num">${list.length}</span></span></label>
+                ${kind === 'place' ? symbol(list) : `<i class="swatch ${kind}" style="--c:${esc(list[0].color || 'red')}"></i>`}<span>${esc(groupLabel(list))} <span class="muted num">${list.length}</span></span></label>
                 <button class="btn quiet small" data-act="unfold" data-key="${esc(key)}" aria-expanded="${opened.has(key)}">${opened.has(key) ? 'Replier' : 'Liste'}</button></div>
                 ${opened.has(key) ? `<div class="group-items">${list.slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'fr')).map(d => `<button data-act="item" data-id="${d.id}">${esc(nameOf(d))} <span class="muted small num">${measures(d)}</span></button>`).join('')}
                     ${list.length > 1 && list.every(mayDelete) ? `<button class="danger small" data-act="removeGroup" data-key="${esc(key)}">Supprimer ces ${list.length} éléments</button>` : ''}</div>` : ''}`).join('')}</section>` : '';
@@ -309,7 +313,8 @@ export function openLayers() {
                 parcels: input => view.setParcelsVisible(input.checked),
                 slope: input => { view.setSlopeVisible(input.checked); draw(); },
                 slopeMax: input => { slope.setMax(Number(input.value)); slopeText(); },
-                group: input => { view.setGroupHidden(input.dataset.key, !input.checked); view.renderDrawings(store.state); },
+                group: input => { view.setGroupHidden(input.dataset.key, !input.checked); view.renderDrawings(store.state); draw(); },
+                kind: input => { for (const [key, list] of groups) if (list[0].kind === input.dataset.kind) view.setGroupHidden(key, !input.checked); view.renderDrawings(store.state); draw(); },
                 unfold: button => { const { key } = button.dataset; if (!opened.delete(key)) opened.add(key); draw(); },
                 item: button => showDrawing(Number(button.dataset.id) || button.dataset.id, true),
                 removeGroup: button => {

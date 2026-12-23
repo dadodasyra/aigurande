@@ -49,6 +49,7 @@ const COLUMNS = {
     ],
     place: () => [
         { key: 'name', label: 'Nom', width: 24, cell: r => input(r, 'name', 'name', 'Nom', 'Sans nom') },
+        { key: 'category', label: 'Catégorie', width: 18, cell: r => input(r, 'category', 'category', 'Catégorie', 'Sans catégorie') },
         { key: 'symbol', label: 'Symbole', width: 16, cell: r => `<span class="row" style="flex-wrap:nowrap">${placeIcon(r.icon)}${esc(r.symbol)}</span>` }, ...common, ...authored
     ]
 };

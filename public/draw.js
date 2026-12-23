@@ -74,6 +74,8 @@ const undo = () => step('done', 'undone'), redo = () => step('undone', 'done');
 const round = v => Math.round(v * 1e7) / 1e7;
 export function addPoint(lat, lng) {
     if (!current) return;
+    const last = current.points.at(-1);
+    if (last && current.kind !== 'place' && pathLength([last, [lat, lng]]) < 0.3) return; // a double click
     remember();
     if (current.kind === 'place') current.points = [];
     current.points.push([round(lat), round(lng)]);

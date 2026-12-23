@@ -5,7 +5,7 @@ const bcrypt = require('bcrypt');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { openDatabase } = require('./db');
+const { openDatabase, withoutDoubles, MIN_POINTS } = require('./db');
 
 const PORT = process.env.PORT || 3000;
 const SECRET_KEY = process.env.SECRET_KEY;
@@ -290,12 +290,13 @@ change('put', '/ratings/:ref', async req => {
 // Drawings: lines, zones and places
 const COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
 const FIELDS = { name: v => text(v, 200), category: v => text(v, 80), color: v => COLOR.test(v ?? '') ? v : '', icon: v => text(v, 16), description: v => text(v, 5000) };
-const MIN_POINTS = { place: 1, line: 2, zone: 3 };
 function checkPoints(kind, points) {
     const valid = Array.isArray(points) && points.length >= MIN_POINTS[kind] && points.length <= 5000
         && points.every(p => Array.isArray(p) && p.length === 2 && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
     if (!valid) throw new Refused(400, 'Il manque des points');
-    return JSON.stringify(points.map(p => p.map(Number)));
+    const kept = withoutDoubles(kind, points.map(p => p.map(Number)));
+    if (kept.length < MIN_POINTS[kind]) throw new Refused(400, 'Il manque des points');
+    return JSON.stringify(kept);
 }
 change('post', '/drawings', async req => {
     const { kind, points, scenario } = req.body || {};

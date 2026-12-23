@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     scenario_id INTEGER NOT NULL REFERENCES scenarios(id),
     kind TEXT NOT NULL CHECK (kind IN ('line', 'zone', 'place')),
     name TEXT NOT NULL DEFAULT '',
-    category TEXT NOT NULL DEFAULT '',  -- lines and zones
+    category TEXT NOT NULL DEFAULT '',  -- free text, what "Couches" shows or hides
     color TEXT NOT NULL DEFAULT '',     -- lines and zones
     icon TEXT NOT NULL DEFAULT '',      -- places
     description TEXT NOT NULL DEFAULT '',
@@ -99,6 +99,26 @@ CREATE TABLE IF NOT EXISTS ratings (
 );
 `;
 
+// The first sites recorded every click twice. Two points at the same place can't be told apart on the map: moving one leaves the other behind.
+function withoutDoubles(kind, points) {
+    const same = (a, b) => Math.abs(a[0] - b[0]) < 2e-7 && Math.abs(a[1] - b[1]) < 2e-7; // 2 cm
+    const kept = points.filter((p, i) => !i || !same(p, points[i - 1]));
+    if (kind === 'zone') while (kept.length > 1 && same(kept[0], kept[kept.length - 1])) kept.pop(); // zones close by themselves
+    return kept;
+}
+const MIN_POINTS = { line: 2, zone: 3, place: 1 };
+
+// Corrections of the data that run once, counted by user_version
+async function correct(db) {
+    if ((await db.get('PRAGMA user_version')).user_version >= 1) return;
+    const updates = [];
+    for (const { id, kind, points } of await db.all('SELECT id, kind, points FROM drawings')) {
+        const all = JSON.parse(points), kept = withoutDoubles(kind, all);
+        if (kept.length < all.length && kept.length >= MIN_POINTS[kind]) updates.push(`UPDATE drawings SET points = '${JSON.stringify(kept.map(p => p.map(Number)))}' WHERE id = ${id};`);
+    }
+    await db.exec(`BEGIN; ${updates.join('\n')} ${updates.length ? 'UPDATE projects SET revision = revision + 1;' : ''} PRAGMA user_version = 1; COMMIT;`);
+}
+
 // Opens the database and creates what is missing. To change an existing table, add an
 // ALTER TABLE after the schema, guarded by PRAGMA table_info.
 async function openDatabase(file) {
@@ -119,7 +139,8 @@ async function openDatabase(file) {
         close: () => new Promise((resolve, reject) => raw.close(err => err ? reject(err) : resolve()))
     };
     await db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;' + SCHEMA);
+    await correct(db);
     return db;
 }
 
-module.exports = { openDatabase };
+module.exports = { openDatabase, withoutDoubles, MIN_POINTS };

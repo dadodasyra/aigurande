@@ -1,10 +1,10 @@
 // 3D view of a project, loaded when it is opened for the first time.
 //
 // Three levels, so that it opens on every device:
-//   full    WebGL, everything                          (computers)
-//   light   WebGL with less detail and memory          (phones)
+//   full    WebGL, everything                          (what every device starts with)
+//   light   WebGL with less detail and memory          (proposed after a crash or when it is slow)
 //   simple  no WebGL at all, drawn by view3d-lite.js   (when WebGL is missing, crashes or is too slow)
-// It goes down one level by itself after a failure, and the user can choose one in the account menu.
+// The user can also choose one in the account menu.
 //
 // Files of the project, made by project-data.js: 3d/meta.json, terrain.bin (uint16 heights, row 0 =
 // north), satellite.jpg, vectors.json. Local frame: metres east (x), north (y) and up (z) of the centre.
@@ -16,6 +16,7 @@ const LEVELS = ['full', 'light', 'simple'];
 const LEVEL_NAMES = { full: 'complète', light: 'légère', simple: 'simplifiée' };
 const VIOLET = [164, 108, 255];
 const SKY = 0xc4dcf0;
+const SLOW = 70; // milliseconds per picture, about 14 per second
 
 const escapeHtml = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -34,7 +35,7 @@ export function close3D() {
 
 // ---------- the window: controls, level, taps, info box ----------
 function createView(app) {
-    const phone = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600 || navigator.deviceMemory <= 4;
+    const phone = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
     const store = {
         get: key => { try { return app.storage.getItem('view3d:' + key); } catch { return null; } },
         set: (key, value) => { try { value === null ? app.storage.removeItem('view3d:' + key) : app.storage.setItem('view3d:' + key, String(value)); } catch { /* storage is full or blocked */ } }
@@ -81,23 +82,26 @@ function createView(app) {
     let level = null, engine = null, world = null, ground = null, camera = null; // camera: kept from one level to the next
     let building = 0, shownBase = '', shownDrawings = '';
 
-    // ---------- opening, and going down one level after a failure ----------
-    function firstLevel() {
-        const crashed = store.get('opening'); // still there: the tab died while opening that level
-        if (LEVELS.includes(crashed)) {
-            const lower = LEVELS[Math.min(2, LEVELS.indexOf(crashed) + 1)];
-            store.set('opening', null);
-            store.set('quality', lower);
-            app.report('3d', `the page stopped while opening level ${crashed}, now using ${lower}`);
-            return [lower, `La 3D s’était arrêtée la dernière fois. Elle s’ouvre en qualité ${LEVEL_NAMES[lower]}.`];
-        }
-        const chosen = store.get('quality');
-        return [LEVELS.includes(chosen) ? chosen : phone ? 'light' : 'full', ''];
-    }
+    // ---------- opening, and what to do when it fails or is slow ----------
+    // Every device starts with the full level: what a browser says of its device is too vague to guess more. When the 3D
+    // is slow, stops, or took the page down the last time, the user is asked whether to go one level down.
+    const chosen = () => LEVELS.includes(store.get('level')) ? store.get('level') : 'full';
+    const below = name => LEVELS[LEVELS.indexOf(name) + 1];
+    const goDown = from => [`Passer en qualité ${LEVEL_NAMES[below(from)]}`, () => { store.set('level', below(from)); build(below(from)); }];
+    // The level being shown, erased when the 3D is closed or hidden. Still there at the next opening: the page died with it.
+    // While it opens it is also in the storage shared by all tabs, in case the whole browser died.
+    const OPEN = 'view3d:open:' + location.pathname;
+    const mark = (name, opening) => {
+        try { if (name) sessionStorage.setItem(OPEN, name); else sessionStorage.removeItem(OPEN); } catch { /* blocked */ }
+        store.set('opening', opening ? name : null);
+    };
+    const died = () => { let open = null; try { open = sessionStorage.getItem(OPEN); } catch { /* blocked */ } return open || store.get('opening'); };
+    let offered = false, lostAt = -Infinity, switchedAt = -Infinity; // last time the page went to the background or came back
 
     async function build(wanted, explanation = '') {
         const ticket = ++building, current = () => ticket === building && !root.hidden;
         dropEngine();
+        offered = false;
         say('Chargement de la vue 3D…');
         await wait(30); // let the message appear, the rest is heavy
         try {
@@ -105,19 +109,22 @@ function createView(app) {
         } catch (err) {
             if (!current()) return;
             app.report('3d', `loading the files: ${err?.message || err}`);
-            say('Impossible de charger les données de la vue 3D. Vérifiez la connexion, puis réessayez.', () => build(wanted, explanation));
+            say('Impossible de charger les données de la vue 3D. Vérifiez la connexion, puis réessayez.', [['Réessayer', () => build(wanted, explanation)]]);
             return;
         }
         if (!current()) return;
         level = wanted;
         $('.v3d-credit').textContent = world.meta.source || '';
-        store.set('opening', level);
+        mark(level, true);
         let gpu = '';
         try {
             ground = createGround(world, opts, app, level === 'full' ? 2048 : 1024);
             ground.sketch = level !== 'simple';
             await ground.paint(true);
-            const parts = { stage, level, world, opts, app, ground, camera: camera || defaultCamera(), onGpu: name => { gpu = name; }, onFail: err => { if (current()) lower(err, gpu); }, onSettled: ms => { if (current()) settled(ms, gpu); } };
+            const parts = {
+                stage, level, world, opts, app, ground, camera: camera || defaultCamera(), onGpu: name => { gpu = name; },
+                onFail: err => { if (current()) failed(err, gpu); }, onSettled: () => { if (current()) mark(level); }, onSlow: ms => { if (current()) slow(ms, gpu); }
+            };
             const create = level === 'simple' ? (await import('./view3d-lite.js')).createSimple : createWebgl;
             const made = await create(parts);
             if (!current()) { made.dispose(); return; }
@@ -126,35 +133,46 @@ function createView(app) {
             engine.start();
             shownBase = baseKey(); shownDrawings = drawingsKey();
             say('');
-            if (explanation) tell(explanation + ' Pour en changer : menu du compte, « Qualité de la 3D ».');
+            if (explanation) tell(explanation);
         } catch (err) {
             if (!current()) return;
-            if (!/import|module/i.test(err?.message)) { lower(err, gpu); return; }
-            store.set('opening', null); // the network, not this device
+            if (!/import|module/i.test(err?.message)) { failed(err, gpu); return; }
+            mark(null); // the network, not this device
             app.report('3d', `level ${level}: ${err.message}`);
-            say('Impossible de télécharger la vue 3D. Vérifiez la connexion, puis réessayez.', () => build(wanted, explanation));
+            say('Impossible de télécharger la vue 3D. Vérifiez la connexion, puis réessayez.', [['Réessayer', () => build(wanted, explanation)]]);
         }
     }
 
-    // It has been drawing for two seconds: it works. Is it usable?
-    function settled(ms, gpu) {
-        store.set('opening', null);
-        if (ms > 250 && level !== 'simple' && !store.get('quality')) lower(new Error(`too slow, ${Math.round(ms)} ms per frame`), gpu, 'La 3D était trop lente ici.');
+    function slow(ms, gpu) {
+        if (offered || !below(level) || store.get('keep') === level) return;
+        offered = true;
+        app.report('3d', `level ${level}: slow, ${Math.round(ms)} ms per frame (${gpu})`);
+        const kept = level;
+        tell('La 3D est lente sur cet appareil.', [goDown(level), ['Garder', () => store.set('keep', kept)]]);
     }
 
-    function lower(err, gpu, why) {
-        app.report('3d', `level ${level}: ${err?.message || err}${gpu ? ` (${gpu})` : ''}`);
-        store.set('opening', null);
-        if (level === 'simple') {
-            dropEngine();
-            say('La vue 3D ne peut pas s’ouvrir sur cet appareil. L’erreur a été transmise.');
+    function failed(err, gpu) {
+        const again = level, now = performance.now();
+        mark(null);
+        // Phones take the graphics memory back from a page in the background: nothing is wrong, open it again
+        if (err?.contextLost && (document.hidden || now - switchedAt < 5000) && now - lostAt > 20000) {
+            lostAt = now;
+            whenVisible(() => { if (!root.hidden) build(again); });
             return;
         }
-        const next = err?.noWebgl ? 'simple' : LEVELS[LEVELS.indexOf(level) + 1];
-        if (!err?.noWebgl) store.set('quality', next);
-        const known = err?.noWebgl && store.get('told') === '1'; // same device, same answer: say it once
-        if (err?.noWebgl) store.set('told', 1);
-        build(next, known ? '' : `${why || (err?.noWebgl ? 'Cet appareil n’affiche pas la 3D complète.' : 'La 3D s’est interrompue.')} Elle s’ouvre en qualité ${LEVEL_NAMES[next]}.`);
+        app.report('3d', `level ${level}: ${err?.message || err}${gpu ? ` (${gpu})` : ''}`);
+        dropEngine();
+        if (level === 'simple') { say('La vue 3D ne peut pas s’ouvrir sur cet appareil. L’erreur a été transmise.'); return; }
+        if (err?.noWebgl) { // only the simple level can work, nothing to choose
+            build('simple', store.get('told') ? '' : 'Ce navigateur n’a pas accès à la carte graphique : la 3D s’ouvre en qualité simplifiée.');
+            store.set('told', 1);
+            return;
+        }
+        say('La 3D s’est arrêtée.', [goDown(level), ['Réessayer', () => build(again)]]);
+    }
+    function whenVisible(run) {
+        if (!document.hidden) { run(); return; }
+        document.addEventListener('visibilitychange', () => whenVisible(run), { once: true });
     }
 
     function dropEngine() {
@@ -165,20 +183,27 @@ function createView(app) {
     }
 
     // ---------- small messages ----------
-    function say(text, retry) {
-        message.hidden = !text;
-        message.textContent = text;
-        if (!retry) return;
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = 'btn'; button.textContent = 'Réessayer'; button.onclick = retry;
-        message.append(button);
+    // buttons: [[label, action]], the first one is the recommended one
+    function fill(box, text, buttons = []) {
+        box.textContent = text;
+        box.hidden = !text;
+        if (!buttons.length) return;
+        const row = document.createElement('div');
+        row.className = 'v3d-choices';
+        buttons.forEach(([label, run], i) => {
+            const button = document.createElement('button');
+            button.type = 'button'; button.textContent = label; button.className = i || buttons.length < 2 ? 'btn' : 'btn primary';
+            button.onclick = () => { fill(box, ''); run(); };
+            row.append(button);
+        });
+        box.append(row);
     }
+    const say = (text, buttons) => { fill(note, ''); fill(message, text, buttons); };
     let noteTimer = 0;
-    function tell(text) {
-        note.textContent = text;
-        note.hidden = false;
+    function tell(text, buttons) { // stays until answered when there is a choice
         clearTimeout(noteTimer);
-        noteTimer = setTimeout(() => { note.hidden = true; }, 8000);
+        fill(note, text, buttons);
+        if (!buttons) noteTimer = setTimeout(() => fill(note, ''), 8000);
     }
 
     // ---------- controls ----------
@@ -330,18 +355,28 @@ function createView(app) {
         return { x: 0, y: 0, turn: Math.atan2(x, y), tilt: Math.atan2(z, flat), distance: Math.hypot(flat, z) };
     };
     addEventListener('resize', () => { if (engine && !root.hidden) engine.resize(); });
-    // Leaving the page or the app while it opens is not a crash
-    addEventListener('pagehide', () => { if (!root.hidden) store.set('opening', null); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && !root.hidden) store.set('opening', null); });
+    // Leaving the page or the app is not a crash
+    addEventListener('pagehide', () => { if (!root.hidden) mark(null); });
+    document.addEventListener('visibilitychange', () => {
+        switchedAt = performance.now();
+        if (!root.hidden) mark(document.hidden || !engine ? null : level);
+    });
 
     function show() {
         if (!root.hidden) return;
         root.hidden = false;
         document.documentElement.classList.add('v3d-open');
-        const [wanted, why] = firstLevel();
+        const wanted = chosen(), dead = died();
+        mark(null);
         if (engine && wanted !== level) dropEngine(); // another quality was chosen meanwhile
         refresh();
-        if (!engine) { build(wanted, why); return; }
+        if (!engine && dead === wanted && below(dead)) {
+            app.report('3d', `the page stopped while showing level ${dead}`);
+            say('La dernière fois, la 3D a fait planter la page.', [goDown(dead), ['Réessayer', () => build(wanted)]]);
+            return;
+        }
+        if (!engine) { build(wanted); return; }
+        mark(level);
         engine.resize();
         engine.start();
     }
@@ -350,12 +385,12 @@ function createView(app) {
         root.hidden = true;
         document.documentElement.classList.remove('v3d-open');
         building++;
-        note.hidden = true;
+        fill(note, '');
         hideInfo();
-        store.set('opening', null);
+        mark(null);
         if (!engine) return;
         engine.stop();
-        if (level !== 'full') dropEngine(); // give the memory back to the phone
+        if (phone) dropEngine(); // give the memory back
     }
     return { show, hide, state: () => ({ level, engine, world }) };
 }
@@ -553,7 +588,7 @@ function webglContext(light, onGpu) {
     throw Object.assign(new Error(`no WebGL2 context${reason ? ': ' + reason : ''}`), { noWebgl: true });
 }
 
-async function createWebgl({ stage, level, world, opts, ground, camera: startCamera, onGpu, onFail, onSettled }) {
+async function createWebgl({ stage, level, world, opts, ground, camera: startCamera, onGpu, onFail, onSettled, onSlow }) {
     const light = level === 'light', { canvas, gl, antialias } = webglContext(light, onGpu); // before downloading three.js
     const [THREE, { OrbitControls }] = await Promise.all([import('./vendor/three.js'), import('./vendor/OrbitControls.js')]);
     const { half, n, step, heights, groundAt } = world, disposables = [], keep = thing => { disposables.push(thing); return thing; };
@@ -562,7 +597,7 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
     renderer.debug.onShaderError = (ctx, program) => { failed ||= new Error('shader: ' + (ctx.getProgramInfoLog(program) || 'unknown error').slice(0, 200)); };
     let failed = null, stopped = false;
-    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!stopped) { stopped = true; onFail(new Error('WebGL context lost')); } });
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!stopped) { stopped = true; onFail(Object.assign(new Error('WebGL context lost'), { contextLost: true })); } });
     stage.append(canvas);
 
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 1, 6000), controls = new OrbitControls(camera, canvas);
@@ -703,17 +738,26 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
     }
 
     // ---------- drawing: only when something moved ----------
-    let running = false, dirty = true, settledOnce = false, frames = [], previous = 0;
+    // The controls move the camera from their own events too (wheel, two fingers), so `controls.update()` alone doesn't tell
+    let turned = false;
+    controls.addEventListener('change', () => { turned = true; });
+    let running = false, dirty = true, settledOnce = false, skip = 3, frames = [], previous = 0;
     function frame(now) {
         if (!running) return;
         requestAnimationFrame(frame);
-        if (!settledOnce) { // the first two seconds, without the slow first frames: draw all the time and measure
-            if (previous) frames.push(now - previous);
-            previous = now;
-            const measured = frames.slice(3);
-            if (measured.reduce((sum, ms) => sum + ms, 0) > 2000) { settledOnce = true; dirty = true; onSettled(measured.sort((a, b) => a - b)[measured.length >> 1]); if (!running) return; }
+        controls.update();
+        const moved = turned;
+        turned = false;
+        // Time between two pictures, during the first two seconds (drawing all the time) then whenever the view moves
+        if (previous && now - previous < 5000 && --skip < 0) frames.push(now - previous); // not the very first pictures, always slow
+        previous = moved || !settledOnce ? now : 0;
+        if (frames.length > 4 && frames.reduce((sum, ms) => sum + ms, 0) > 2000) {
+            const middle = frames.sort((a, b) => a - b)[frames.length >> 1];
+            frames = [];
+            if (!settledOnce) { settledOnce = true; dirty = true; onSettled(); }
+            if (middle > SLOW) onSlow(middle);
+            if (!running) return;
         }
-        const moved = controls.update();
         if (moved) {
             const floor = groundAt(camera.position.x, -camera.position.z) * opts.exag + 5;
             if (camera.position.y < floor) camera.position.y = floor;
@@ -818,14 +862,15 @@ export function treeColor(index, height) {
 
 // ---------- quality, chosen from the account menu ----------
 export async function chooseQuality(storage) {
-    const now = storage.getItem('view3d:quality') || '';
+    const now = storage.getItem('view3d:level') || 'full';
     await ask({
         title: 'Qualité de la 3D', submit: 'Enregistrer',
-        html: [['', 'Automatique'], ['full', 'Complète, pour un ordinateur'], ['light', 'Légère, pour un téléphone'], ['simple', 'Simplifiée, si les autres ne s’ouvrent pas']]
+        html: [['full', 'Complète'], ['light', 'Légère, si la 3D est lente'], ['simple', 'Simplifiée, si rien d’autre ne marche']]
             .map(([value, label]) => `<label class="check"><input type="radio" name="quality" value="${value}" ${value === now ? 'checked' : ''}> ${label}</label>`).join(''),
         onSubmit: form => {
-            storage.removeItem('view3d:told');
-            if (form.elements.quality.value) storage.setItem('view3d:quality', form.elements.quality.value); else storage.removeItem('view3d:quality');
+            const { value } = form.elements.quality;
+            storage.setItem('view3d:level', value);
+            storage.setItem('view3d:keep', value); // chosen on purpose: don't propose another one
             toast('La 3D s’ouvrira dans cette qualité sur cet appareil.');
         }
     });
