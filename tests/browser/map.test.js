@@ -113,6 +113,29 @@ test('a line and a place, with a symbol of one’s own', async open => {
     await page.locator('.map-place', { hasText: '🦄' }).waitFor();
 });
 
+test('the colour of a place: the one of its symbol, until one is chosen', async open => {
+    const address = await project('colours'), page = await openMap(open, address), panel = page.locator('#panel');
+    const pin = page.locator('.map-place:not(.centre) .pin'), shown = expected => soon(async () => assert.equal(await pin.evaluate(e => getComputedStyle(e).backgroundColor), expected));
+    const saved = expected => soon(async () => assert.deepEqual((await state('colours')).drawings.map(d => [d.icon, d.color]), [expected]));
+    await drawShape(page, 'place', [[0, 80]]);
+    await panel.getByLabel('Nom').fill('Source');
+    await panel.getByRole('button', { name: 'Eau', exact: true }).first().click();
+    await shown('rgb(0, 0, 255)');
+    assert.equal(await panel.getByLabel('Bleu').getAttribute('aria-pressed'), 'true');
+    await save(page);
+    await saved(['💧', '']);
+    await panel.getByRole('button', { name: 'Modifier' }).click();
+    await panel.getByLabel('Violet').click();
+    await shown('rgb(122, 79, 208)');
+    await panel.getByRole('button', { name: 'Végétation', exact: true }).click(); // another symbol keeps the colour that was chosen
+    await shown('rgb(122, 79, 208)');
+    await save(page);
+    await saved(['🌳', '#7a4fd0']);
+    await page.reload();
+    await mapReady(page);
+    await shown('rgb(122, 79, 208)');
+});
+
 test('what people type is never run as HTML', async open => {
     const address = await project('html'), { admin } = suite.site, bad = '<img src=x onerror="window.hacked=1">';
     const zone = await admin.post('/html/api/drawings', { kind: 'zone', name: bad, category: bad, description: bad, points: [[47.9995, 6.9995], [48.0005, 6.9995], [48.0005, 7.0005], [47.9995, 7.0005]] });

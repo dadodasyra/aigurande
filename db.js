@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     kind TEXT NOT NULL CHECK (kind IN ('line', 'zone', 'place')),
     name TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT '',  -- free text, what "Couches" shows or hides
-    color TEXT NOT NULL DEFAULT '',     -- lines and zones
+    color TEXT NOT NULL DEFAULT '',     -- empty for a place: the one of its symbol
     icon TEXT NOT NULL DEFAULT '',      -- places
     description TEXT NOT NULL DEFAULT '',
     points TEXT NOT NULL,               -- JSON [[lat, lng], ...], a single one for a place

@@ -83,7 +83,19 @@ const svg = ([size, path], className) => `<svg class="${className}" viewBox="0 0
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 export const icon = name => svg(UI[name], 'icon');
+// The colour of a place when nobody chose one, among those of the form (COLORS in panels.js)
+const USUAL_COLORS = {
+    red: ['📌', '🔥', '❌', '🚩', '🏥'], '#e8720c': ['⚠️', '🚧', '🚜'], '#d9a800': ['⚡'], green: ['⛺', '🌳', '🍅', '🧺'], blue: ['💧', '🚰', '🚻', '🚗', '🅿️', '🚍'],
+    '#7a4fd0': ['🎭'], '#8a5a33': ['🏠', '🏢', '🏰', '🪵', '🚪', '📦'], '#37474f': ['𖠿', '🌉']
+};
+for (const [color, chars] of Object.entries(USUAL_COLORS)) for (const char of chars) PLACE_ICONS[char].color = color;
 PLACE_ICONS['📍'] = PLACE_ICONS['📌']; // the same thing, from older maps
 Object.defineProperty(PLACE_ICONS, '📍', { enumerable: false }); // not offered twice
 export const placeIcon = char => PLACE_ICONS[char] ? svg(PLACE_ICONS[char].shape, 'icon') : `<span class="icon char">${escape(char || '•')}</span>`;
+export const placeColor = ({ color, icon }) => color || PLACE_ICONS[icon]?.color || '#37474f';
+export function colorOn(color) { // of a symbol drawn on this colour: dark on the light ones
+    const [, r, g, b] = /^#(..)(..)(..)$/.exec(color) || [];
+    return r && 0.2126 * parseInt(r, 16) + 0.7152 * parseInt(g, 16) + 0.0722 * parseInt(b, 16) > 150 ? '#1c2328' : '#fff';
+}
+export const placePin = place => { const color = placeColor(place); return `<span class="pin" style="--c:${escape(color)};--on:${colorOn(color)}">${placeIcon(place.icon)}</span>`; };
 export const placeLabel = char => PLACE_ICONS[char]?.label || char || '';

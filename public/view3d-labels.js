@@ -1,5 +1,5 @@
 // Places in the 3D view: a small round pin for each one, and its name only where there is room for it
-import { PLACE_ICONS } from './icons.js';
+import { PLACE_ICONS, colorOn } from './icons.js';
 
 export const PIN = 24, NAME = 18, STEM = 14, GAP = 3; // on screen, in CSS pixels: pin, height of a name, stem under the pin, space between pin and name
 const SHARP = 3; // pixels of these pictures per CSS pixel
@@ -11,12 +11,12 @@ function picture(width, height) {
     ctx.textBaseline = 'middle';
     return [canvas, ctx];
 }
-export function drawPin({ char, main }) {
+export function drawPin({ char, main, color }) {
     const [canvas, ctx] = picture(PIN, PIN), shape = (PLACE_ICONS[char] || (main && PLACE_ICONS['📌']))?.shape, middle = PIN / 2;
     ctx.beginPath(); ctx.arc(middle, middle, middle - 1, 0, 2 * Math.PI);
-    ctx.fillStyle = main ? '#b3261e' : '#1b211e'; ctx.fill();
+    ctx.fillStyle = main ? '#b3261e' : color; ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.75; ctx.stroke();
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = main ? '#fff' : colorOn(color);
     if (shape) { ctx.translate(middle - 7, middle - 7); ctx.scale(14 / shape[0], 14 / shape[0]); ctx.fill(new Path2D(shape[1])); }
     else { ctx.font = '13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(char || '•', middle, middle + 1); }
     return canvas;

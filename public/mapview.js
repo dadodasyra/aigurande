@@ -1,6 +1,6 @@
 // The 2D map: backgrounds, parcels, slopes, drawings, position of the user
 import * as L from './vendor/leaflet.js';
-import { icon, placeIcon, placeLabel } from './icons.js';
+import { icon, placeLabel, placePin } from './icons.js';
 import { api, esc, projectStorage, toast } from './common.js';
 import { area, bounds, contains, labelAngle, labelPoint, samples } from './geo.js';
 import { getDrawing } from './draw.js';
@@ -69,11 +69,11 @@ export function setupMap(p) {
     scale();
     const saved = projectStorage.getItem('selectedBaseLayer');
     setBase(BASES[saved] ? saved : baseName);
-    L.marker([p.lat, p.lng], { icon: placeMark(p.icon, p.marker, 'centre'), bubblingMouseEvents: true, zIndexOffset: 500 }).addTo(map)
+    L.marker([p.lat, p.lng], { icon: placeMark({ icon: p.icon, name: p.marker }, 'centre'), bubblingMouseEvents: true, zIndexOffset: 500 }).addTo(map)
         .on('click', () => { if (!getDrawing()) toast(p.marker); });
     return map;
 }
-const placeMark = (char, name, className = '') => L.divIcon({ className: 'map-place ' + className, iconSize: [30, 30], html: `<span class="pin">${placeIcon(char)}</span>` + (name ? `<b>${esc(name)}</b>` : '') });
+const placeMark = (place, className = '') => L.divIcon({ className: 'map-place ' + className, iconSize: [30, 30], html: placePin(place) + (place.name ? `<b>${esc(place.name)}</b>` : '') });
 
 function hiddenBy(panel) { // the part of the map covered by the side panel or the bottom sheet
     if (panel.hidden) return { paddingTopLeft: [30, 30], paddingBottomRight: [30, 30] };
@@ -173,7 +173,7 @@ let without = null;
 export function hideWhileEditing(id) { without = id; }
 function build(d) {
     const color = d.color || 'red', layers = [];
-    if (d.kind === 'place') layers.push(L.marker(d.points[0], { icon: placeMark(d.icon, d.name), bubblingMouseEvents: true, title: d.name }));
+    if (d.kind === 'place') layers.push(L.marker(d.points[0], { icon: placeMark(d), bubblingMouseEvents: true, title: d.name }));
     else if (d.kind === 'line') {
         layers.push(L.polyline(d.points, { pane: 'drawings', color, weight: 4, interactive: false }));
         layers.push(L.polyline(d.points, { pane: 'drawings', weight: 24, opacity: 0 })); // easier to touch than a thin line

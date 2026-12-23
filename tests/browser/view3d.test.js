@@ -8,6 +8,7 @@ const suite = useBrowser({ projects: [] }, async ({ admin }) => {
     await admin.post('/api/projects', { name: 'Relief', radius: 250, ...CENTRE });
     await until(async () => (await admin.get('/api/projects'))[0].status === 'ready', 'the project');
     await admin.post('/relief/api/drawings', { kind: 'zone', name: 'Pré', points: [[48, 7], [48.0008, 7], [48.0008, 7.001], [48, 7.001]] });
+    for (const [icon, color, lng] of [['💧', '', 7.0008], ['🏢', '#d9a800', 6.9992]]) await admin.post('/relief/api/drawings', { kind: 'place', name: 'Lieu ' + icon, icon, color, points: [[48.0004, lng]] });
 });
 const { test } = suite;
 const SMALL = { viewport: { width: 640, height: 480 } }; // drawn without a graphics card here

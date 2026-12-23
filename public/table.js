@@ -1,5 +1,5 @@
 // The project as a table: parcels, zones, lines and places. Editable, sortable, summed, exportable to Excel.
-import { icon, placeIcon, placeLabel } from './icons.js';
+import { icon, placeLabel, placePin } from './icons.js';
 import { SLUG, esc, formatDate, hectares, metres, number } from './common.js';
 import { area, pathLength } from './geo.js';
 import * as store from './store.js';
@@ -25,6 +25,8 @@ const common = [
 ];
 const authored = [{ key: 'author', label: 'Ajouté par', cell: r => esc(r.author) }, { key: 'date', label: 'Le', cell: r => r.date ? formatDate(r.date, false) : '', format: 'date' }];
 const input = (r, field, className, label, empty = '') => `<input class="input ${className}" data-field="${field}" value="${esc(r[field])}" aria-label="${label} : ${esc(r.name)}" placeholder="${empty}">`;
+// As wide as the longest name: this column stays on screen when the table moves, so it must not take more than it needs
+const nameInput = r => `<span class="fit" data-text="${esc(r.name || 'Sans nom')}">${input(r, 'name', 'name', 'Nom', 'Sans nom')}</span>`;
 const COLUMNS = {
     parcel: () => [
         { key: 'name', label: 'Parcelle', width: 14, cell: r => `<button class="link" data-go>${esc(r.name)}</button>` },
@@ -36,21 +38,21 @@ const COLUMNS = {
         { key: 'id', label: 'Référence', width: 18, cell: r => r.id }
     ].filter(Boolean),
     zone: () => [
-        { key: 'name', label: 'Nom', width: 24, cell: r => input(r, 'name', 'name', 'Nom', 'Sans nom') },
+        { key: 'name', label: 'Nom', width: 24, cell: nameInput },
         { key: 'category', label: 'Catégorie', width: 18, cell: r => input(r, 'category', 'category', 'Catégorie', 'Sans catégorie') },
         { key: 'area', label: 'Surface (m²)', number: true, format: 'integer', sum: true, cell: r => number(r.area) },
         view.slope && slopeColumn,
         { key: 'parcels', label: 'Parcelles', width: 34, cell: r => esc(r.parcels.length > 42 ? r.parcels.slice(0, 40) + '…' : r.parcels) }, ...common, ...authored
     ].filter(Boolean),
     line: () => [
-        { key: 'name', label: 'Nom', width: 24, cell: r => input(r, 'name', 'name', 'Nom', 'Sans nom') },
+        { key: 'name', label: 'Nom', width: 24, cell: nameInput },
         { key: 'category', label: 'Catégorie', width: 18, cell: r => input(r, 'category', 'category', 'Catégorie', 'Sans catégorie') },
         { key: 'length', label: 'Longueur (m)', number: true, format: 'integer', sum: true, cell: r => number(r.length) }, ...common, ...authored
     ],
     place: () => [
-        { key: 'name', label: 'Nom', width: 24, cell: r => input(r, 'name', 'name', 'Nom', 'Sans nom') },
+        { key: 'name', label: 'Nom', width: 24, cell: nameInput },
         { key: 'category', label: 'Catégorie', width: 18, cell: r => input(r, 'category', 'category', 'Catégorie', 'Sans catégorie') },
-        { key: 'symbol', label: 'Symbole', width: 16, cell: r => `<span class="row" style="flex-wrap:nowrap">${placeIcon(r.icon)}${esc(r.symbol)}</span>` }, ...common, ...authored
+        { key: 'symbol', label: 'Symbole', width: 16, cell: r => `<span class="row" style="flex-wrap:nowrap">${placePin(r)}${esc(r.symbol)}</span>` }, ...common, ...authored
     ]
 };
 
@@ -63,7 +65,7 @@ function rowsOf(kind) { // every row of a tab, before filtering
         return { ref, rating: s.ratings[ref] || 0, messageCount: list.length, messages: list.map(m => `${m.author || '?'} : ${m.content}`).join('\n') };
     };
     if (kind !== 'parcel') return s.drawings.filter(d => d.kind === kind).map(d => ({
-        ...about('drawing:' + d.id), id: d.id, kind, name: d.name, category: d.category, text: d.description, author: d.author || '', date: d.created_at, icon: d.icon, symbol: placeLabel(d.icon),
+        ...about('drawing:' + d.id), id: d.id, kind, name: d.name, category: d.category, text: d.description, author: d.author || '', date: d.created_at, icon: d.icon, color: d.color, symbol: placeLabel(d.icon),
         area: kind === 'zone' ? Math.round(area(d.points)) : 0, length: kind === 'line' ? Math.round(pathLength(d.points)) : 0,
         slope: kind === 'zone' ? view.meanSlope(JSON.stringify(d.points), d.points) : null,
         parcels: kind === 'zone' ? view.parcelsUnder(d.points).map(view.parcelLabel).join(', ') : ''
@@ -115,12 +117,12 @@ function draw() {
     const columns = COLUMNS[tab](), rows = listed(tab), chosen = selected[tab], sort = sorts[tab] || { key: 'name', down: false }, all = rows.length > 0 && rows.every(r => chosen.has(r.id));
     const head = columns.map((c, i) => {
         const label = `<button data-sort="${c.key}" title="Trier">${c.label}${c.key === sort.key ? icon(sort.down ? 'down' : 'up') : ''}</button>`;
-        return `<th class="${i ? '' : 'first'} ${c.number && !c.left ? 'n' : ''}" aria-sort="${c.key !== sort.key ? 'none' : sort.down ? 'descending' : 'ascending'}">${i ? label : `<div><input type="checkbox" id="t-all" ${all ? 'checked' : ''} aria-label="Tout sélectionner">${label}</div>`}</th>`;
+        return `<th class="${i ? '' : 'first'} ${c.number && !c.left ? 'n' : ''}" aria-sort="${c.key !== sort.key ? 'none' : sort.down ? 'descending' : 'ascending'}">${label}</th>`;
     }).join('');
     const body = rows.slice(0, SHOWN).map(r => `<tr data-id="${r.id}" class="${chosen.has(r.id) ? 'on' : ''}">${columns.map((c, i) => i ? `<td class="${c.number && !c.left ? 'n' : ''}">${c.cell(r)}</td>`
-        : `<td class="first"><div><input type="checkbox" data-select ${chosen.has(r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.name)}">${tab === 'parcel' ? '' : `<button class="icon-btn" data-go aria-label="Voir sur la carte" title="Voir sur la carte">${icon('place')}</button>`}${c.cell(r)}</div></td>`).join('')}</tr>`).join('');
+        : `<td class="pick"><div><input type="checkbox" data-select ${chosen.has(r.id) ? 'checked' : ''} aria-label="Sélectionner ${esc(r.name)}">${tab === 'parcel' ? '' : `<button class="icon-btn" data-go aria-label="Voir sur la carte" title="Voir sur la carte">${icon('place')}</button>`}</div></td><td class="first">${c.cell(r)}</td>`).join('')}</tr>`).join('');
     const nothing = tab !== 'parcel' ? 'Rien dans ce scénario.' : filter === 'project' ? 'Aucune parcelle n’est marquée comme « du projet ». Affichez-les toutes, ou touchez-en une sur la carte.' : 'Aucune parcelle.';
-    root.querySelector('.grid').innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${columns.length}" class="muted">${search ? 'Rien ne correspond à cette recherche.' : nothing}</td></tr>`}</tbody>`;
+    root.querySelector('.grid').innerHTML = `<thead><tr><th class="pick"><div><input type="checkbox" id="t-all" ${all ? 'checked' : ''} aria-label="Tout sélectionner"></div></th>${head}</tr></thead><tbody>${body || `<tr><td colspan="${columns.length + 1}" class="muted">${search ? 'Rien ne correspond à cette recherche.' : nothing}</td></tr>`}</tbody>`;
     sum(rows);
 }
 function sum(rows = listed(tab)) {
@@ -137,7 +139,7 @@ const idOf = element => { const { id } = element.closest('tr').dataset; return t
 root.addEventListener('click', e => {
     const at = selector => e.target.closest(selector);
     let button;
-    if ((button = at('[data-tab]'))) { tab = button.dataset.tab; search = root.querySelector('#t-search').value = ''; draw(); }
+    if ((button = at('[data-tab]'))) { tab = button.dataset.tab; search = root.querySelector('#t-search').value = ''; draw(); root.querySelector('.table-scroll').scrollTo(0, 0); }
     else if ((button = at('[data-sort]'))) {
         const { sort: key } = button.dataset, now = sorts[tab] || { key: 'name', down: false }, column = COLUMNS[tab]().find(c => c.key === key);
         sorts[tab] = { key, down: now.key === key ? !now.down : !!column.number || key === 'project' }; // figures: the largest first

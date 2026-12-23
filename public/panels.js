@@ -1,5 +1,5 @@
 // The panel beside the map (a sheet at the bottom on phones) and everything it can show
-import { PLACE_ICONS, icon, placeIcon, placeLabel } from './icons.js';
+import { PLACE_ICONS, icon, placeColor, placeLabel, placePin } from './icons.js';
 import { BASE, ask, esc, formatDate, hectares, metres, number, openMenu, plural, projectStorage, session, shareLink, toast } from './common.js';
 import { area, pathLength } from './geo.js';
 import { getDrawing, startDrawing } from './draw.js';
@@ -191,7 +191,7 @@ async function reshape(d) {
     close();
     view.hideWhileEditing(d.id);
     view.renderDrawings(store.state);
-    const points = await startDrawing({ kind: d.kind, points: d.points, color: d.kind === 'place' ? undefined : hex(d.color) });
+    const points = await startDrawing({ kind: d.kind, points: d.points, color: hex(d.kind === 'place' ? placeColor(d) : d.color) });
     view.hideWhileEditing(null);
     if (points) store.editDrawing(d.id, { points });
     view.renderDrawings(store.state);
@@ -221,7 +221,7 @@ export async function add(kind, before = () => {}) {
     close();
     const points = await startDrawing({ kind });
     before();
-    if (points) openForm({ kind, points, name: '', category: kind === 'place' ? '' : Object.keys(USUAL[kind])[0], color: 'red', icon: '📌', description: '' }, null);
+    if (points) openForm({ kind, points, name: '', category: kind === 'place' ? '' : Object.keys(USUAL[kind])[0], color: kind === 'place' ? '' : 'red', icon: '📌', description: '' }, null);
 }
 function openForm(d, id) {
     const draft = { ...d }, kind = KINDS[d.kind], known = categories(d.kind);
@@ -234,9 +234,10 @@ function openForm(d, id) {
     const done = () => { stop(); close(); };
     const stop = store.onChange(() => { if (openName() === 'form') show(); else stop(); });
     const symbols = () => symbolButtons(draft.icon, store.state.drawings.filter(o => o.kind === 'place').map(o => o.icon));
-    const setSymbol = char => { draft.icon = char; panel.querySelector('.symbols').innerHTML = symbols(); show(); };
-    const colors = () => Object.entries(COLORS).map(([c, label]) => `<button type="button" data-act="color" data-c="${c}" style="--c:${c}" aria-label="${label}" aria-pressed="${hex(c) === hex(draft.color)}"></button>`).join('')
-        + `<input type="color" data-act="otherColor" data-on="input" value="${hex(draft.color)}" aria-label="Autre couleur" title="Autre couleur">`;
+    const setSymbol = char => { draft.icon = char; panel.querySelector('.symbols').innerHTML = symbols(); panel.querySelector('.colors').innerHTML = colors(); show(); };
+    const color = () => hex(d.kind === 'place' ? placeColor(draft) : draft.color); // a place has the colour of its symbol until one is chosen
+    const colors = () => Object.entries(COLORS).map(([c, label]) => `<button type="button" data-act="color" data-c="${c}" style="--c:${c}" aria-label="${label}" aria-pressed="${hex(c) === color()}"></button>`).join('')
+        + `<input type="color" data-act="otherColor" data-on="input" value="${color()}" aria-label="Autre couleur" title="Autre couleur">`;
     const chips = () => Object.entries(known).map(([name, color]) => `<button type="button" class="chip" data-act="category" data-k="${esc(name)}" aria-pressed="${name === draft.category}">${d.kind === 'place' ? '' : `<i class="swatch" style="--c:${esc(color)}"></i>`}${esc(name)}</button>`).join('');
     open('form', () => ({
         form: true, title: id === null ? { zone: 'Nouvelle zone', line: 'Nouveau tracé', place: 'Nouveau lieu' }[d.kind] : 'Modifier', subtitle: [kind.one, measures(d)].filter(Boolean).join(' · '),
@@ -244,7 +245,7 @@ function openForm(d, id) {
             <label class="field">Nom <input name="name" maxlength="200" value="${esc(draft.name)}" ${d.kind === 'place' ? 'required' : ''}></label>
             ${d.kind === 'place' ? `<div class="field">Symbole<div class="symbols">${symbols()}</div></div>` : ''}
             <div class="field">Catégorie<div class="chips">${chips()}</div><input name="category" maxlength="80" value="${esc(draft.category)}" placeholder="Ou une autre catégorie" data-act="typed" data-on="input" aria-label="Catégorie"></div>
-            ${d.kind === 'place' ? '' : `<div class="field">Couleur<div class="colors">${colors()}</div></div>`}
+            <div class="field">Couleur<div class="colors">${colors()}</div></div>
             <label class="field">Description <textarea name="description" maxlength="5000">${esc(draft.description)}</textarea></label>
             <div class="row end"><button type="button" class="btn" data-act="cancel">Annuler</button><button class="btn primary">Enregistrer</button></div></form>`,
         actions: {
@@ -264,8 +265,8 @@ function openForm(d, id) {
             cancel: () => { done(); if (id !== null) showDrawing(id); },
             save: () => {
                 read();
-                const { name, category, color, description, icon: symbol } = draft;
-                const fields = d.kind === 'place' ? { name: name.trim(), category: category.trim(), icon: symbol, description: description.trim() } : { name: name.trim(), category: category.trim(), color, description: description.trim() };
+                const { name, category, description, icon: symbol } = draft;
+                const fields = { name: name.trim(), category: category.trim(), color: draft.color, description: description.trim(), ...(d.kind === 'place' ? { icon: symbol } : {}) };
                 done();
                 if (id === null) showDrawing(store.addDrawing({ kind: d.kind, points: d.points, ...fields }));
                 else { store.editDrawing(id, fields); showDrawing(id); }
@@ -288,7 +289,10 @@ export function openLayers() {
                 : `<h3><label class="check"><input type="checkbox" data-act="kind" data-on="change" data-kind="${kind}" ${some ? 'checked' : ''}>${KINDS[kind].many}</label></h3>`;
             // A symbol of one's own has no name: the names of its places tell more
             const groupLabel = list => list[0].kind === 'place' && !list[0].category && !PLACE_ICONS[list[0].icon] ? list.map(nameOf).join(', ') : view.groupName(list[0]) || 'Sans catégorie';
-            const symbol = list => list.every(d => d.icon === list[0].icon) ? placeIcon(list[0].icon) : icon('place');
+            const symbol = list => { // the one of its places, when they have the same
+                const colors = new Set(list.map(placeColor));
+                return list.some(d => d.icon !== list[0].icon) ? icon('place') : placePin({ icon: list[0].icon, color: colors.size === 1 ? [...colors][0] : '#37474f' });
+            };
             return mine.length ? `<section class="block">${title}${mine.map(([key, list]) => `<div class="group-line">
                 <label class="check"><input type="checkbox" data-act="group" data-on="change" data-key="${esc(key)}" ${view.isGroupHidden(key) ? '' : 'checked'}>
                 ${kind === 'place' ? symbol(list) : `<i class="swatch ${kind}" style="--c:${esc(list[0].color || 'red')}"></i>`}<span>${esc(groupLabel(list))} <span class="muted num">${list.length}</span></span></label>

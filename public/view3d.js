@@ -9,7 +9,7 @@
 // Files of the project, made by project-data.js: 3d/meta.json, terrain.bin (uint16 heights, row 0 =
 // north), satellite.jpg, vectors.json. Local frame: metres east (x), north (y) and up (z) of the centre.
 import { ask, toast } from './common.js';
-import { icon, placeIcon, PLACE_ICONS } from './icons.js';
+import { icon, placeColor, placeIcon, PLACE_ICONS } from './icons.js';
 import { NAME, PIN, STEM, arrange, drawName, drawPin, nameLeft, signAt } from './view3d-labels.js';
 
 const LEVELS = ['full', 'light', 'simple'];
@@ -248,7 +248,7 @@ function createView(app) {
         if (opts.userdata) for (const d of app.drawings()) {
             if (d.kind !== 'place' || !d.points[0]) continue;
             const [x, y] = world.toLocal(...d.points[0]);
-            if (world.inSquare(x, y)) list.push({ x, y, text: d.name || '', char: d.icon || '📌', drawing: d });
+            if (world.inSquare(x, y)) list.push({ x, y, text: d.name || '', char: d.icon || '📌', color: placeColor(d), drawing: d });
         }
         return list;
     };

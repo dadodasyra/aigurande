@@ -47,6 +47,26 @@ test('the map: everything is reachable, the sheet leaves the map visible', async
     }
 });
 
+test('the table: the names stay on screen without covering the rest', async open => {
+    await suite.site.addProject('table');
+    const { admin } = suite.site, add = name => admin.post('/table/api/drawings', { kind: 'zone', name, category: 'Terrain', points: [[48, 7], [48.001, 7], [48.001, 7.001]] });
+    for (const name of ['1', '2']) await add(name);
+    const page = await open('/table/', { as: admin, phone: true }), name = page.locator('#table-view td.first').first();
+    const show = async () => {
+        await mapReady(page);
+        await page.locator('#rail').getByRole('button', { name: 'Tableau' }).tap();
+        await page.locator('#t-tabs').getByText('Zones').tap();
+        await page.locator('.table-scroll').evaluate(e => { e.scrollLeft = 200; });
+        return name.boundingBox();
+    };
+    const short = await show();
+    assert.ok(short.x === 0 && short.width < 90, `short names: ${JSON.stringify(short)}`);
+    await add('Un nom beaucoup plus long que les autres');
+    await page.reload();
+    const long = await show();
+    assert.ok(long.x === 0 && long.width > short.width && long.width < 390 / 2.7, `a long name: ${JSON.stringify(long)}`);
+});
+
 test('drawing with a finger', async open => {
     const page = await open('/one/', { as: suite.site.admin, phone: true });
     await mapReady(page);

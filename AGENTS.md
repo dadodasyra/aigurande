@@ -13,6 +13,7 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 ## Data model
 - A project has one or more **scenarios**. Lines, zones and places are rows of `drawings` and belong to one scenario; copying a scenario copies them. What is known about parcels (project parcels, shared notes, ratings, messages) is common to all scenarios.
 - Every drawing has a free-text `category`, which is what "Couches" shows or hides (`groupOf` in `mapview.js`). For places it is optional: without one they are grouped by symbol.
+- A place without a `color` has the one of its symbol (`placeColor` in `icons.js`), on the map, in the lists and in 3D.
 - Shapes never have two points at the same place, and zones don't repeat their first point (`withoutDoubles` in `db.js`). Corrections of existing data go in `correct()`, once each, counted by `user_version`.
 - Messages and ratings point to `parcel:<id>` or `drawing:<id>`.
 - **Nothing is erased**: deleting sets `hidden` or `archived`, and editing a drawing keeps its previous version as a hidden row.
