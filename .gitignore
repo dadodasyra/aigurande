@@ -4,3 +4,5 @@ node_modules
 *.sqlite*
 # map data of each project, downloaded by project-data.js
 /data/
+# screenshots of the browser tests that failed
+/test-failures/

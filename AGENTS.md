@@ -31,10 +31,10 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 - **Nothing can be read without logging in**: pages and scripts are public, but every `/api` route and every data file needs a token. Never put project data in `public/` or `assets/`.
 - The first account (id 1, `admin`) sees and manages everything. The others only reach the projects listed in `project_members`. In those, everybody can add and edit; deleting is for the author, the scenario's creator or the admin.
 - Changing a password closes the sessions opened before (`users.valid_from`). Ten wrong passwords in a row block that account from that address for 15 minutes; it relies on the `X-Real-IP` header set by nginx.
-- Project routes live on the `project` router (`/<slug>/api/...`), where `req.project` is already checked. **Every query there must filter on `project_id`.** `npm run check` calls every route of `server.js` without a login, and tests that two projects don't see each other's data: extend it when you add a table.
+- Project routes live on the `project` router (`/<slug>/api/...`), where `req.project` is already checked. **Every query there must filter on `project_id`.** `tests/access.test.js` calls every route of `server.js` without a login and as someone from another project, and tests that two projects don't see each other's data: extend it when you add a table.
 
 ## Deployment
-- **Pushing to `master` deploys to production** (`.github/workflows/deploy.yml`): `npm run check`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
+- **Pushing to `master` deploys to production** (`.github/workflows/deploy.yml`): `npm run check` and `npm run test:browser`, then `deploy/server-deploy.sh` on the server. Pull requests are only checked.
 - **Never edit files on the server.** Its folder is a git checkout that only fast-forwards, and a deploy fails if it finds local changes there. Change the code here and push. To undo a release, push a `git revert`.
 - The deploy script that runs is the one of the release already in place, so a change to it applies from the *next* deploy.
 - **Production setup**: one Node process under pm2 (`cadastre`) with its own port, folder, `.env`, `database.sqlite` and `data/`. An nginx on another machine serves it under `/cadastre/`, strips that prefix, and redirects the two former addresses (`/aigurande/`, `/heissenstein/`). The nginx config is not in this repo.
@@ -68,6 +68,14 @@ The database stores UTC. Show dates with `formatDate()`, which uses the `Europe/
 
 ## Critical Developer Workflows
 - **Database Modding**: the schema is in `db.js` and runs on every start (`CREATE TABLE IF NOT EXISTS`). To alter an existing table, add an `ALTER TABLE` after it, guarded by `PRAGMA table_info`.
-- **Before pushing**: `npm run check` checks the syntax of every file, URLs and assets, then boots the server on a new database and calls the API. It takes a few seconds.
+- **Before pushing**: `npm run check` (a few seconds), and `npm run test:browser` (about a minute) after a change in `public/`. `npm test` runs both. See below.
 - **Running & Testing**: Copy `.env.example` to `.env`, run `npm ci`, then start the server with `npm start` (or `node server.js`). There is no hot-reloading for the backend unless `nodemon` is used manually. Frontend changes only require a hard browser refresh.
 
+## Tests
+With Node's own test runner (`node:test`). `playwright-core` is the only development dependency, and the server doesn't install it.
+- `tests/*.test.*js` (`npm run check`): the API on a real server with a new database, `db.js`, `project-data.js`, the deploy script, and the logic of the frontend that needs no browser (`store.js`, `geo.js`, `xlsx.js`, `common.js`). `static.test.js` looks for mistakes in the sources: syntax, absolute URLs, missing files, what the Content-Security-Policy would block.
+- `tests/browser/` (`npm run test:browser`): the pages in a real browser, on a computer and on a phone, with several people, without network, and in 3D. The files run **one at a time**: don't make them parallel. A failure leaves a screenshot in `test-failures/` (in the CI, in the artifacts of the run).
+- One file only: `node --test tests/content.test.js`, and `--test-name-pattern="..."` for one test. If no browser is found: `npx playwright-core install chromium-headless-shell`.
+- **Nothing touches the network or the real data.** `startSite()` (`helpers/site.js`) makes a site in a temporary folder, `helpers/fake-ign.mjs` stands in for the public map services, and `helpers/fixtures.js` is the fictional commune they describe, in metres around `[48, 7]`. A test that needs an empty map creates a project with `site.addProject()`.
+- Whatever starts a process or a browser must stop it, even when the tests are interrupted: use `startSite()` and `useBrowser()`, which do.
+- A bug that is fixed gets a test that failed before.

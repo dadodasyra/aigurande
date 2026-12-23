@@ -24,8 +24,26 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
 
+  browser:
+    runs-on: ubuntu-latest # has Chrome
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screenshots
+          path: test-failures
+          if-no-files-found: ignore
+
   deploy:
-    needs: check
+    needs: [check, browser]
     if: github.event_name != 'pull_request' && github.ref_name == 'master'
     runs-on: ubuntu-latest
     timeout-minutes: 10

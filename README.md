@@ -39,6 +39,13 @@ Un site de cartes interactives pour préparer un terrain à plusieurs : parcelle
 
 *(Le premier compte est **Nom d'utilisateur :** `admin`, avec le mot de passe choisi dans `.env`).* Il crée ensuite les projets et les autres comptes depuis la page d'accueil.
 
+### Tests
+```bash
+npm run check          # quelques secondes : serveur, base de données, préparation des projets, logique des pages
+npm run test:browser   # environ une minute : le site dans un vrai navigateur (Chrome ou Chromium)
+```
+Rien ne touche au réseau ni aux vraies données. Détails dans [AGENTS.md](AGENTS.md).
+
 ### Mise en production
 Un push sur `master` vérifie puis déploie automatiquement le site. Voir [AGENTS.md](AGENTS.md).
 
