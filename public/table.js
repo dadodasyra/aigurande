@@ -173,7 +173,7 @@ root.addEventListener('input', e => { if (e.target.id === 't-search') { search =
 // The first column is as wide as its longest name, until someone drags its edge. Kept on this device for each tab.
 const NARROWEST = 64, SIZER = '<span class="sizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Largeur de la colonne" title="Glisser pour changer la largeur, double-cliquer pour la largeur automatique"></span>';
 const widths = JSON.parse(projectStorage.getItem('tableWidths') || '{}');
-let sizing = null, lastPress = 0;
+let sizing = null, lastPress = -Infinity; // not 0: times start with the page, a press right after it opens would count as the second one
 function applyWidth() {
     const grid = root.querySelector('.grid');
     grid.classList.toggle('sized', !!widths[tab]);
@@ -189,7 +189,7 @@ const firstWidth = () => root.querySelector('th.first').getBoundingClientRect().
 root.addEventListener('pointerdown', e => {
     if (!e.target.matches('.sizer') || e.button) return;
     e.preventDefault();
-    if (e.timeStamp - lastPress < 400) { lastPress = 0; setWidth(null); keepWidths(); return; }
+    if (e.timeStamp - lastPress < 400) { lastPress = -Infinity; setWidth(null); keepWidths(); return; }
     lastPress = e.timeStamp;
     sizing = { pointer: e.pointerId, from: e.clientX, width: firstWidth() };
     root.setPointerCapture(e.pointerId); // not the edge itself: the table may be drawn again meanwhile
@@ -197,7 +197,7 @@ root.addEventListener('pointerdown', e => {
 root.addEventListener('pointermove', e => {
     if (sizing?.pointer !== e.pointerId || (!sizing.moved && Math.abs(e.clientX - sizing.from) < 3)) return;
     sizing.moved = true;
-    lastPress = 0;
+    lastPress = -Infinity;
     setWidth(sizing.width + e.clientX - sizing.from);
 });
 for (const end of ['pointerup', 'pointercancel']) root.addEventListener(end, e => {

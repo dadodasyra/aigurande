@@ -51,7 +51,9 @@ test('the table: the names stay on screen without covering the rest', async open
     await suite.site.addProject('table');
     const { admin } = suite.site, add = name => admin.post('/table/api/drawings', { kind: 'zone', name, category: 'Terrain', points: [[48, 7], [48.001, 7], [48.001, 7.001]] });
     for (const name of ['1', '2']) await add(name);
-    const page = await open('/table/', { as: admin, phone: true }), name = page.locator('#table-view td.first').first();
+    // Every event says that the page has just opened: a first press was once taken for the second one of a double press
+    const prepare = () => Object.defineProperty(Event.prototype, 'timeStamp', { get: () => 100 });
+    const page = await open('/table/', { as: admin, phone: true, prepare }), name = page.locator('#table-view td.first').first();
     const show = async () => {
         await mapReady(page);
         await page.locator('#rail').getByRole('button', { name: 'Tableau' }).tap();
