@@ -107,6 +107,31 @@ test('what is waiting survives a closed page', async () => {
     assert.deepEqual([names(after), after.state.pending, world.drawings.length], [['a'], 0, 1]);
 });
 
+test('without network, a project opens as it was last seen, and catches up later', async () => {
+    const before = await open();
+    before.addDrawing(point('a'));
+    await before.sync();
+    online = false;
+    const after = await open();
+    assert.deepEqual([names(after), after.state.offline, after.state.pending], [['a'], true, 0]);
+    after.addDrawing(point('b'));
+    await after.sync();
+    assert.deepEqual([names(after), after.state.pending], [['a', 'b'], 1]);
+    online = true;
+    await after.sync();
+    assert.deepEqual([names(after), after.state.offline, after.state.pending, world.drawings.length], [['a', 'b'], false, 0, 2]);
+});
+
+test('a project that is no longer accessible is not kept', async () => {
+    await open();
+    assert.ok(stored.has('cadastre:one:state'));
+    serve(() => 404);
+    await assert.rejects(open());
+    assert.ok(!stored.has('cadastre:one:state'));
+    serve(() => 'offline');
+    await assert.rejects(open());
+});
+
 test('an answer lost on the way doesn’t save things twice', async () => {
     const store = await open();
     serve((...request) => { const said = answer(...request); return request[0] === 'POST' ? 'offline' : said; }); // received, but the phone doesn't know

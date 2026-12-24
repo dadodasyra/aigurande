@@ -1,6 +1,6 @@
 // Entry point of a map page: loads the project, then connects the map, the panels, the table and the 3D view
 import { icon } from './icons.js';
-import { api, apiFetch, apiImage, esc, openAccountMenu, openLogin, projectStorage, session, toast } from './common.js';
+import { api, apiFetch, apiImage, esc, keepForLater, openAccountMenu, openLogin, projectStorage, session, toast } from './common.js';
 import * as store from './store.js';
 import * as view from './mapview.js';
 import * as panels from './panels.js';
@@ -24,6 +24,11 @@ function say(message, { wait = false, retry = false } = {}) {
 async function load() {
     if (!session.token) { overlay.hidden = true; openLogin(); return; }
     byId('account-btn').hidden = false;
+    const query = new URLSearchParams(location.search), wanted = Number(query.get('scenario'));
+    // Everything is asked for at once. A failure is dealt with where the answer is needed
+    const ahead = promise => { promise.catch(() => {}); return promise; };
+    const me = ahead(api('/me')), started = ahead(store.start(wanted));
+    let cadastre = ahead(api('/data/cadastre.json'));
     try {
         while (true) { // a new project may still be downloading its map
             project = await api('/project');
@@ -32,10 +37,10 @@ async function load() {
             if (project.status !== 'building') break;
             say(`Préparation de la carte. ${project.statusDetail}`, { wait: true });
             await new Promise(resolve => setTimeout(resolve, 2000));
+            cadastre = null; // it was not there yet
         }
         if (!project.layers.cadastre) { say(`La carte n’a pas pu être préparée : ${project.statusDetail}`); return; }
-        const query = new URLSearchParams(location.search), wanted = Number(query.get('scenario'));
-        panels.setMe(await api('/me'));
+        panels.setMe(await me);
         setProject(project);
         setupDrawing(view.setupMap(project));
         view.onPick((kind, id) => {
@@ -43,12 +48,15 @@ async function load() {
             if (kind === 'parcel') panels.showParcel(id); else panels.showDrawing(id);
         });
         setupButtons();
-        await Promise.all([view.loadParcels(), store.start(wanted)]);
+        await Promise.all([view.loadParcels(cadastre || api('/data/cadastre.json')), started]);
         store.onChange(render);
         render(store.state);
         overlay.hidden = true;
         openLink(query);
         if (project.layers.slope) view.loadSlopes().catch(() => toast('Les pentes n’ont pas pu être chargées.'));
+        const { slope, terrain } = project.layers;
+        keepForLater(['/project', '/me', '/data/cadastre.json', ...(slope ? ['/data/slope.json', '/data/slope.png'] : []),
+            ...(terrain ? ['meta.json', 'terrain.bin', 'satellite.jpg', 'vectors.json'].map(file => '/data/3d/' + file) : [])]).catch(() => {});
     } catch (err) {
         if (err.status === 401) overlay.hidden = true; // the login form is shown
         else if (err.status) say(err.message);
@@ -139,6 +147,7 @@ const app3D = {
     get project() { return project; },
     file: async path => { const res = await apiFetch('/data/' + path); if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`); return res; },
     image: path => apiImage('/data/' + path),
+    parcels: view.parcels,
     storage: projectStorage,
     drawings: () => store.state.drawings.filter(view.isVisible),
     isHighlighted: id => store.state.highlighted.has(id),

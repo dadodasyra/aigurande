@@ -34,6 +34,16 @@ test('every file that is imported or linked exists', () => {
     }
 });
 
+test('the pages announce every script they will import, so that they are loaded all at once', () => {
+    const imports = file => file.startsWith('vendor/') ? [] : [...read('public/' + file).matchAll(/^import .*? from '\.\/([^']+)'/gm)].map(m => m[1]);
+    for (const [page, entry] of [['map.html', 'map.js'], ['home.html', 'home.js']]) {
+        const needed = new Set([entry]);
+        for (const file of needed) imports(file).forEach(f => needed.add(f)); // grows meanwhile
+        needed.delete(entry);
+        assert.deepEqual([...read('public/' + page).matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(m => m[1]).sort(), [...needed].sort(), page);
+    }
+});
+
 test('nothing that the Content-Security-Policy blocks', () => {
     const policy = /'Content-Security-Policy': "([^"]+)"/.exec(read('server.js'))[1];
     const allowed = host => policy.includes('https://' + host) || policy.includes('https://*.' + host.split('.').slice(1).join('.'));

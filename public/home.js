@@ -17,7 +17,7 @@ async function load() {
         byId('account-btn').hidden = false;
         byId('new-project-btn').hidden = byId('people-section').hidden = !me.admin;
         await refreshProjects();
-        if (me.admin) await refreshPeople();
+        if (me.admin) await refreshPeople().catch(err => { if (err.status) throw err; byId('people-section').hidden = true; }); // without network, the maps still open
     } catch (err) {
         if (err.status !== 401) byId('projects').innerHTML = `<p class="error">Serveur injoignable. Vérifiez la connexion puis rechargez la page.</p>`;
     }
@@ -40,7 +40,7 @@ async function refreshProjects() {
     projects = await api('/projects');
     byId('projects').innerHTML = projects.map(p => `<article class="project">
         <a href="${p.slug}/">
-            <img class="photo" src="${esc(aerial(p))}" alt="" loading="lazy">
+            <img class="photo" src="${esc(aerial(p))}" alt="" loading="lazy" crossorigin>
             <div class="about"><h3>${esc(p.name)}</h3><p class="small ${p.status === 'error' ? 'error' : 'muted'}">${esc(statusText(p))}</p></div>
         </a>
         ${me.admin ? `<button class="icon-btn" data-menu="${p.slug}" aria-label="Options de ${esc(p.name)}">${icon('more')}</button>` : ''}

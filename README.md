@@ -11,7 +11,7 @@ Un site de cartes interactives pour préparer un terrain à plusieurs : parcelle
 - **Scénarios** : plusieurs versions d'un même plan, à copier, comparer et montrer à tout le monde en même temps. Les modifications des autres apparaissent en quelques secondes.
 - **Tableau** des parcelles, zones, tracés et lieux : tri, recherche, total, modification directe et fichier Excel.
 - Vue 3D : relief, bâtiments, arbres du LiDAR, tracés et zones, avec une version simplifiée pour les téléphones qui n'ouvrent pas la 3D habituelle.
-- **Hors ligne** : ce qui est écrit ou dessiné sans réseau est gardé sur l'appareil et envoyé au retour de la connexion.
+- **Hors ligne** : un projet déjà ouvert sur l'appareil s'ouvre sans réseau, 3D comprise, avec les fonds de carte déjà vus. Ce qui est écrit ou dessiné sans réseau est gardé sur l'appareil et envoyé au retour de la connexion.
 
 ## Architecture technique
 - **Backend** : Serveur Node.js utilisant le framework `express`.

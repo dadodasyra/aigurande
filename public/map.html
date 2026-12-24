@@ -5,10 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#11507b">
     <title>Cadastre</title>
-    <link rel="icon" href="assets/favicon.png" type="image/png">
+    <link rel="icon" href="../assets/favicon.png" type="image/png">
     <link rel="stylesheet" href="vendor/leaflet.css">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="view3d.css">
+    <link rel="preload" href="vendor/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
+    <!-- every script that map.js imports, to load them all at once -->
+    <link rel="modulepreload" href="icons.js">
+    <link rel="modulepreload" href="common.js">
+    <link rel="modulepreload" href="store.js">
+    <link rel="modulepreload" href="mapview.js">
+    <link rel="modulepreload" href="vendor/leaflet.js">
+    <link rel="modulepreload" href="geo.js">
+    <link rel="modulepreload" href="draw.js">
+    <link rel="modulepreload" href="slope.js">
+    <link rel="modulepreload" href="vectors.js">
+    <link rel="modulepreload" href="zoom.js">
+    <link rel="modulepreload" href="panels.js">
+    <link rel="modulepreload" href="symbols.js">
+    <link rel="modulepreload" href="table.js">
+    <link rel="modulepreload" href="xlsx.js">
 </head>
 <body class="map-page">
     <header class="bar">

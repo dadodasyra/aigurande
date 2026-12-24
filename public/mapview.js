@@ -1,7 +1,7 @@
 // The 2D map: backgrounds, parcels, slopes, drawings, position of the user
 import * as L from './vendor/leaflet.js';
 import { icon, placeLabel, placePin } from './icons.js';
-import { api, esc, projectStorage, toast } from './common.js';
+import { esc, projectStorage, toast } from './common.js';
 import { area, bounds, contains, labelAngle, labelPoint, samples } from './geo.js';
 import { getDrawing } from './draw.js';
 import { loadSlope } from './slope.js';
@@ -11,7 +11,7 @@ import { setupZoom } from './zoom.js';
 export let map = null;
 export let zoomBy = null;           // (levels), for the buttons
 export let slope = null;            // see slope.js, null when the project has none
-export const parcels = new Map();   // id -> { id, label, points, rings, box, area, town, properties }
+export const parcels = new Map();   // id -> { id, label, points, polygons, rings, box, area, town, properties }
 let project = null, pick = () => {};
 export const onPick = fn => { pick = fn; }; // called with 'parcel' or 'drawing', and the id
 
@@ -38,8 +38,8 @@ export function setBase(name) {
     tiles?.remove();
     const { url, attribution } = BASES[name];
     tiles = L.layerGroup([
-        ...[9, 12, 15].map(z => new Under(url, { pane: 'under', minZoom: z, maxZoom: 21, minNativeZoom: z, maxNativeZoom: z, zIndex: z })),
-        L.tileLayer(url, { maxZoom: 21, maxNativeZoom: 19, attribution, keepBuffer: 4 })
+        ...[9, 12, 15].map(z => new Under(url, { pane: 'under', minZoom: z, maxZoom: 21, minNativeZoom: z, maxNativeZoom: z, zIndex: z, crossOrigin: true })),
+        L.tileLayer(url, { crossOrigin: true, maxZoom: 21, maxNativeZoom: 19, attribution, keepBuffer: 4 })
     ]).addTo(map);
     parcelLayer?.setLook(parcelLook());
 }
@@ -97,15 +97,15 @@ export function parcelLabel(id) {
     const section = id.slice(-6, -4).replace(/^0/, ''), number = String(Number(id.slice(-4)) || id.slice(-4));
     return /[A-Z]/.test(section) ? `${section} ${number}` : `${section} n° ${number}`;
 }
-export async function loadParcels() {
-    const { features, communes = {} } = await api('/data/cadastre.json');
+export async function loadParcels(cadastre) { // the file, or a promise of it
+    const { features, communes = {} } = await cadastre;
     parcelLayer = new ParcelLayer([project.lat, project.lng]);
     for (const feature of features) {
         const id = String(feature.id || feature.properties.id), { type, coordinates } = feature.geometry;
-        const polygons = type === 'MultiPolygon' ? coordinates : [coordinates], turned = ring => ring.map(([lng, lat]) => [lat, lng]);
-        const points = turned(polygons.map(polygon => polygon[0]).sort((a, b) => b.length - a.length)[0]);
-        parcelLayer.add(id, polygons.flat());
-        parcels.set(id, { id, label: parcelLabel(id), points, rings: polygons.flat().map(turned), box: bounds(points), area: Number(feature.properties.contenance) || Math.round(area(points)), town: communes[id.slice(0, 5)] || id.slice(0, 5), properties: feature.properties });
+        const raw = type === 'MultiPolygon' ? coordinates : [coordinates], polygons = raw.map(polygon => polygon.map(ring => ring.map(([lng, lat]) => [lat, lng])));
+        const points = polygons.map(polygon => polygon[0]).sort((a, b) => b.length - a.length)[0];
+        parcelLayer.add(id, raw.flat());
+        parcels.set(id, { id, label: parcelLabel(id), points, polygons, rings: polygons.flat(), box: bounds(points), area: Number(feature.properties.contenance) || Math.round(area(points)), town: communes[id.slice(0, 5)] || id.slice(0, 5), properties: feature.properties });
     }
     parcelLayer.setLook(parcelLook());
     parcelLayer.setMarked(highlighted);

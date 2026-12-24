@@ -13,7 +13,8 @@ const ADDRESS = { features: [{ properties: { label: '1 rue de la Mairie', contex
 const FAILURES = path.join(ROOT, 'test-failures'); // screenshots, not in git
 
 async function launch() {
-    const options = { args: ['--enable-unsafe-swiftshader'] }; // WebGL without a graphics card
+    const options = { args: ['--enable-unsafe-swiftshader', // WebGL without a graphics card
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] }; // what a service worker asks for doesn't go through the routes below
     try { return await chromium.launch(options); }
     catch (err) { // the browser of Playwright is not installed: Chrome does as well, and is already there in the CI
         try { return await chromium.launch({ ...options, channel: 'chrome' }); }
@@ -30,14 +31,14 @@ exports.useBrowser = (options, prepareSite = () => {}) => { // prepareSite(site)
 
     suite.test = (name, run) => test(name, { timeout: 90000 }, async () => {
         const pages = [], errors = [];
-        const open = async (address, { as, phone = false, prepare, ...more } = {}) => {
+        const open = async (address, { as, phone = false, prepare, offlineReady = false, ...more } = {}) => {
             const { base } = suite.site;
             const context = await browser.newContext({
-                locale: 'fr-FR', timezoneId: 'Europe/Paris', viewport: { width: 1280, height: 800 }, ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}),
+                serviceWorkers: offlineReady ? 'allow' : 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris', viewport: { width: 1280, height: 800 }, ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}),
                 storageState: { cookies: [], origins: as ? [{ origin: base, localStorage: [{ name: 'cadastre:token', value: as.token }, { name: 'cadastre:username', value: as.username }] }] : [] }, ...more
             });
             await context.route(url => url.origin !== base && url.protocol.startsWith('http'), route => /geocodage/.test(route.request().url())
-                ? route.fulfill({ json: ADDRESS, headers: { 'access-control-allow-origin': '*' } }) : route.fulfill({ contentType: 'image/png', body: PIXEL }));
+                ? route.fulfill({ json: ADDRESS, headers: { 'access-control-allow-origin': '*' } }) : route.fulfill({ contentType: 'image/png', body: PIXEL, headers: { 'access-control-allow-origin': '*' } }));
             if (prepare) await context.addInitScript(prepare);
             const page = await context.newPage();
             page.setDefaultTimeout(10000);
@@ -65,7 +66,8 @@ exports.useBrowser = (options, prepareSite = () => {}) => { // prepareSite(site)
 
 // ---------- on a map page ----------
 // The page's own modules are asked for what can't be seen in the document
-const onMap = exports.onMap = (page, run, argument) => page.evaluate(`(async () => (${run})(await import('./mapview.js'), ${JSON.stringify(argument)}))()`);
+const script = exports.script = file => `new URL('${file}', document.querySelector('script[type=module]').src).href`; // at the address the page took it from
+const onMap = exports.onMap = (page, run, argument) => page.evaluate(`(async () => (${run})(await import(${script('mapview.js')}), ${JSON.stringify(argument)}))()`);
 exports.mapReady = async page => { await page.locator('#rail button').first().waitFor(); await page.locator('#overlay').waitFor({ state: 'hidden' }); };
 // Where a point is on the screen, once the map no longer moves. x, y: metres east and north of the centre
 const onScreen = exports.onScreen = async (page, x, y) => {

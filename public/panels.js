@@ -303,7 +303,7 @@ export function openLayers() {
         const slope = view.slope;
         return {
             title: 'Couches', subtitle: 'Ce qui est affiché sur votre écran',
-            html: `<section class="block"><h3>Fond de carte</h3><div class="bases">${Object.entries(view.BASES).map(([name, b]) => `<button data-act="base" data-name="${name}" aria-pressed="${name === view.baseName}"><img src="${esc(view.thumbnail(name))}" alt="">${b.label}</button>`).join('')}</div></section>
+            html: `<section class="block"><h3>Fond de carte</h3><div class="bases">${Object.entries(view.BASES).map(([name, b]) => `<button data-act="base" data-name="${name}" aria-pressed="${name === view.baseName}"><img src="${esc(view.thumbnail(name))}" alt="" crossorigin>${b.label}</button>`).join('')}</div></section>
                 <section class="block"><h3>Terrain</h3>
                     <label class="check"><input type="checkbox" data-act="parcels" data-on="change" ${view.parcelsVisible ? 'checked' : ''}>Parcelles du cadastre</label>
                     ${slope ? `<label class="check"><input type="checkbox" data-act="slope" data-on="change" ${view.slopeVisible ? 'checked' : ''}>Pentes</label>

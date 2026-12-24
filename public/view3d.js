@@ -433,8 +433,8 @@ function orientedBox(ring) {
 // ---------- everything both engines need, in local metres ----------
 async function loadWorld(app) {
     const json = path => app.file(path).then(r => r.json());
-    const [meta, terrain, photo, vectors, cadastre] = await Promise.all([json('3d/meta.json'), app.file('3d/terrain.bin').then(r => r.arrayBuffer()),
-        app.image('3d/satellite.jpg'), json('3d/vectors.json'), json('cadastre.json').catch(() => null)]);
+    const [meta, terrain, photo, vectors] = await Promise.all([json('3d/meta.json'), app.file('3d/terrain.bin').then(r => r.arrayBuffer()),
+        app.image('3d/satellite.jpg'), json('3d/vectors.json')]);
     const { half, n, step } = meta, raw = new Uint16Array(terrain), heights = Float32Array.from(raw, v => v / meta.zScale);
     const groundAt = (x, y) => {
         const c = Math.max(0, Math.min(n - 1.001, (x + half) / step)), r = Math.max(0, Math.min(n - 1.001, (half - y) / step));
@@ -445,10 +445,9 @@ async function loadWorld(app) {
     const inSquare = (x, y) => Math.abs(x) <= half && Math.abs(y) <= half;
 
     // The cadastre may cover whole communes: only keep what touches the square
-    const parcels = (cadastre?.features || []).flatMap(f => {
-        const polygons = (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates).map(p => p.map(ring => ring.map(c => toLocal(c[1], c[0]))));
-        const box = bounds(polygons.flatMap(p => p[0]));
-        return box[0] > half || box[1] > half || box[2] < -half || box[3] < -half ? [] : [{ id: f.id ?? f.properties.id, area: Number(f.properties.contenance) || 0, polygons, box }];
+    const parcels = [...app.parcels.values()].flatMap(({ id, area, polygons: onMap }) => {
+        const box = bounds(onMap.flatMap(p => p[0]).map(c => toLocal(...c)));
+        return box[0] > half || box[1] > half || box[2] < -half || box[3] < -half ? [] : [{ id, area, polygons: onMap.map(p => p.map(ring => ring.map(c => toLocal(...c)))), box }];
     });
 
     // Eaves height above the lowest ground point (as in BD TOPO), real ridge if known, else a 40° roof
@@ -635,19 +634,32 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
     // ---------- buildings: one mesh for all the walls, one for all the roofs ----------
     const solid = color => { const mesh = new THREE.Mesh(new THREE.BufferGeometry(), keep(new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }))); scene.add(mesh); return mesh; };
     const walls = solid(0xece3d3), roofs = solid(0x9e4a30);
-    function buildBuildings() {
-        for (const [mesh, make] of [[walls, wallTriangles], [roofs, roofTriangles]]) {
-            const points = [], starts = [];
-            for (const info of world.buildings) {
-                starts.push(points.length / 9);
-                for (const [x, y, z] of make(info, world.wallsOf(info, opts.exag))) points.push(x, z, -y);
-            }
-            mesh.geometry.dispose();
-            mesh.geometry = new THREE.BufferGeometry();
-            mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-            mesh.geometry.computeVertexNormals();
-            mesh.userData.starts = starts; // first triangle of each building
+    function fillMesh(mesh, make) {
+        const points = [], starts = [];
+        for (const info of world.buildings) {
+            starts.push(points.length / 9);
+            for (const [x, y, z] of make(info)) points.push(x, z, -y);
         }
+        mesh.geometry.dispose();
+        mesh.geometry = new THREE.BufferGeometry();
+        mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+        mesh.geometry.computeVertexNormals();
+        mesh.userData.starts = starts; // first triangle of each building
+    }
+    let roofShape = null; // heights above the eaves. They don't depend on the relief: roofs are made once, then only raised
+    function buildBuildings() {
+        fillMesh(walls, info => wallTriangles(info, world.wallsOf(info, opts.exag)));
+        if (!roofShape) {
+            fillMesh(roofs, info => roofTriangles(info, { eave: 0 }));
+            roofShape = Float32Array.from({ length: roofs.geometry.attributes.position.count }, (_, v) => roofs.geometry.attributes.position.getY(v));
+        }
+        const { position } = roofs.geometry.attributes, { starts } = roofs.userData;
+        world.buildings.forEach((info, i) => {
+            const { eave } = world.wallsOf(info, opts.exag), end = 3 * (starts[i + 1] ?? position.count / 3);
+            for (let v = 3 * starts[i]; v < end; v++) position.setY(v, roofShape[v] + eave);
+        });
+        position.needsUpdate = true;
+        roofs.geometry.computeBoundingSphere();
     }
     function wallTriangles(info, { base, eave }) {
         const out = [], quad = (a, b, z0a, z0b, z1a, z1b) => out.push([...a, z0a], [...b, z0b], [...b, z1b], [...a, z0a], [...b, z1b], [...a, z1a]);
@@ -671,8 +683,14 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
             const [x, y] = at(-hl + i * cell, -hw + j * cell, 0), z = world.roofAt(info, x, y);
             grid.push(z < 0 ? null : [x, y, eave + z]);
         }
+        // Neighbours in the same plane make a single piece: the same roof with far fewer triangles
+        const flat = k => [k, k + 1, k + nu, k + nu + 1].every(m => grid[m]) && Math.abs(grid[k][2] - grid[k + 1][2] - grid[k + nu][2] + grid[k + nu + 1][2]) < 1e-6;
+        const slopeAt = k => grid[k + 1][2] - grid[k][2];
         for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
-            const k = j * nu + i, square = [grid[k], grid[k + 1], grid[k + nu + 1], grid[k + nu]], known = square.filter(Boolean);
+            const k = j * nu + i;
+            let to = k + 1;
+            if (flat(k)) while (i < nu - 2 && flat(to) && Math.abs(slopeAt(to) - slopeAt(k)) < 1e-6) { to++; i++; }
+            const square = [grid[k], grid[to], grid[to + nu], grid[k + nu]], known = square.filter(Boolean);
             if (known.length === 4) out.push(square[0], square[1], square[2], square[0], square[2], square[3]);
             else if (known.length === 3) out.push(...known);
         }
@@ -683,25 +701,30 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
     // ---------- trees ----------
     const T = world.vectors.trees, order = Array.from({ length: T.length / 4 }, (_, i) => i);
     if (light && order.length > 6000) { order.sort((a, b) => Math.hypot(T[4 * a], T[4 * a + 1]) - Math.hypot(T[4 * b], T[4 * b + 1])); order.length = 6000; }
-    const crowns = keep(new THREE.InstancedMesh(keep(new THREE.IcosahedronGeometry(1, light ? 0 : 1)), keep(new THREE.MeshLambertMaterial({ color: 0xffffff })), order.length)), tint = new THREE.Color();
-    order.forEach((t, i) => crowns.setColorAt(i, tint.setHSL(...treeColor(t, T[4 * t + 2]))));
-    scene.add(crowns);
-    let trunks = null;
-    if (!light) {
-        const cylinder = keep(new THREE.CylinderGeometry(0.6, 1, 1, 5));
-        cylinder.translate(0, 0.5, 0);
-        trunks = keep(new THREE.InstancedMesh(cylinder, keep(new THREE.MeshLambertMaterial({ color: 0x5b4330 })), order.length));
-        scene.add(trunks);
+    const crownModel = [keep(new THREE.IcosahedronGeometry(1, light ? 0 : 1)), keep(new THREE.MeshLambertMaterial({ color: 0xffffff }))], tint = new THREE.Color();
+    const trunkModel = light ? null : [keep(new THREE.CylinderGeometry(0.6, 1, 1, 5).translate(0, 0.5, 0)), keep(new THREE.MeshLambertMaterial({ color: 0x5b4330 }))];
+    // In squares of 250 m: three.js leaves out those that are off the screen
+    const squares = new Map();
+    for (const t of order) {
+        const key = Math.floor(T[4 * t] / 250) + ' ' + Math.floor(T[4 * t + 1] / 250);
+        if (squares.has(key)) squares.get(key).push(t); else squares.set(key, [t]);
     }
+    const woods = [...squares.values()].map(trees => {
+        const crowns = keep(new THREE.InstancedMesh(...crownModel, trees.length)), trunks = trunkModel && keep(new THREE.InstancedMesh(...trunkModel, trees.length));
+        trees.forEach((t, i) => crowns.setColorAt(i, tint.setHSL(...treeColor(t, T[4 * t + 2]))));
+        const meshes = [crowns, trunks].filter(Boolean);
+        for (const mesh of meshes) { mesh.userData.trees = trees; scene.add(mesh); }
+        return { trees, crowns, trunks, meshes };
+    }), treeMeshes = woods.flatMap(w => w.meshes);
     function placeTrees() {
         const m = new THREE.Matrix4();
-        order.forEach((t, i) => {
+        for (const { trees, crowns, trunks } of woods) trees.forEach((t, i) => {
             const x = T[4 * t], y = T[4 * t + 1], h = T[4 * t + 2], r = Math.max(1, T[4 * t + 3] / 2), g = groundAt(x, y) * opts.exag;
             const crown = light ? h * 0.92 : Math.max(2, Math.min(h * 0.6, h - 1.5)), trunk = Math.max(0.15, Math.min(0.5, h / 50)); // without trunks, the crowns go down to the ground
             crowns.setMatrixAt(i, m.makeScale(r, crown / 2, r).setPosition(x, g + h - crown / 2, -y));
             trunks?.setMatrixAt(i, m.makeScale(trunk, h - crown * 0.7 + 0.3, trunk).setPosition(x, g - 0.3, -y));
         });
-        for (const mesh of [crowns, trunks]) if (mesh) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); }
+        for (const mesh of treeMeshes) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); }
     }
 
     // ---------- labels ----------
@@ -820,8 +843,7 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
                 placeSigns();
             }
             walls.visible = roofs.visible = opts.buildings;
-            crowns.visible = opts.trees;
-            if (trunks) trunks.visible = opts.trees;
+            for (const mesh of treeMeshes) mesh.visible = opts.trees;
             dirty = true;
         },
         pick(px, py, groundOnly) {
@@ -829,9 +851,9 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
             ray.setFromCamera(new THREE.Vector2(px / stage.clientWidth * 2 - 1, 1 - py / stage.clientHeight * 2), camera);
             const sign = !groundOnly && signAt(places, px, py);
             if (sign) return { x: sign.label.x, y: sign.label.y, label: sign.label };
-            const hit = ray.intersectObjects(groundOnly ? [terrain] : [terrain, ...(opts.buildings ? [walls, roofs] : []), ...(opts.trees ? [crowns, trunks].filter(Boolean) : [])], false)[0];
+            const hit = ray.intersectObjects(groundOnly ? [terrain] : [terrain, ...(opts.buildings ? [walls, roofs] : []), ...(opts.trees ? treeMeshes : [])], false)[0];
             if (!hit) return null;
-            if (hit.object === crowns || hit.object === trunks) { const t = 4 * order[hit.instanceId]; return { x: T[t], y: T[t + 1], tree: { height: T[t + 2], width: T[t + 3] } }; }
+            if (hit.object.userData.trees) { const t = 4 * hit.object.userData.trees[hit.instanceId]; return { x: T[t], y: T[t + 1], tree: { height: T[t + 2], width: T[t + 3] } }; }
             return { x: hit.point.x, y: -hit.point.z, building: hit.object === walls || hit.object === roofs ? buildingOf(hit.object, hit.faceIndex) : null };
         },
         dispose() {

@@ -35,6 +35,25 @@ test('pages, scripts and the health check are public', async () => {
     for (const url of ['/', '/one/', '/one/map.js', '/one/vendor/leaflet.js', '/one/assets/favicon.png', '/api/health']) assert.equal(await site.as().status('GET', url), 200, url);
 });
 
+test('scripts have an address with their version, common to all the projects, that browsers keep', async () => {
+    const pages = await Promise.all(['/', '/one/', '/two/'].map(async url => (await site.request('GET', url)).text())), [version] = /(?<=v\/)\w+/.exec(pages[0]);
+    for (const [i, root] of ['', '../', '../'].entries()) {
+        const links = [...pages[i].matchAll(/(?:href|src)="([^"]+\.(?:js|css|woff2))"/g)].map(m => m[1]);
+        assert.ok(links.length > 5 && links.every(link => link.startsWith(`${root}v/${version}/`)), links.join());
+    }
+    const list = await site.as().get(`/v/${version}/files.json`), served = async file => { const res = await site.request('GET', `/v/${version}/${file}`); await res.arrayBuffer(); return res; };
+    assert.ok(['home.html', 'map.html', 'map.js', 'view3d.js', 'vendor/three.js'].every(file => list.includes(file)));
+    assert.ok(!list.includes('sw.js'));
+    for (const file of list) { const res = await served(file); assert.deepEqual([res.status, res.headers.get('cache-control')], [200, 'public, max-age=31536000, immutable'], file); }
+    assert.equal(await (await site.request('GET', `/v/${version}/map.html`)).text(), pages[1]);
+    assert.equal((await served('nothing.js')).headers.get('cache-control'), 'no-store');
+    // A page opened before a deploy still finds its scripts, but nobody keeps them under that address
+    const old = await site.request('GET', '/v/0123456789ab/view3d.js');
+    assert.deepEqual([old.status, old.headers.get('cache-control')], [200, 'private, no-cache']);
+    assert.equal(await site.as().status('GET', '/v/0123456789ab/files.json'), 404);
+    assert.equal((await site.request('GET', '/sw.js')).headers.get('cache-control'), 'private, no-cache');
+});
+
 test('a project’s address without its last slash leads to it, with a relative link', async () => {
     const res = await site.request('GET', '/one?x=1', { redirect: 'manual' });
     assert.equal(res.headers.get('location'), 'one/?x=1'); // the reverse proxy adds a prefix that the site doesn't know

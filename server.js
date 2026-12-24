@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { openDatabase, withoutDoubles, MIN_POINTS } = require('./db');
 
@@ -26,7 +27,7 @@ app.use((req, res, next) => {
     if (!req.path.endsWith('/state')) console.log(`${new Date().toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris' })} - ${req.method} ${req.originalUrl}`);
     res.set({
         // Only our own scripts can run, and no other site can embed the pages
-        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.tile.openstreetmap.org https://data.geopf.fr https://services.arcgisonline.com; connect-src 'self' https://data.geopf.fr; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.tile.openstreetmap.org https://data.geopf.fr https://services.arcgisonline.com; connect-src 'self' https://*.tile.openstreetmap.org https://data.geopf.fr https://services.arcgisonline.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'strict-origin-when-cross-origin',
         'Cache-Control': 'private, no-cache' // kept by the browser, but checked with the server each time
@@ -112,7 +113,7 @@ site.get('/projects', async (req, res) => {
     res.json(rows.map(p => ({ slug: p.slug, name: p.name, icon: p.icon, marker: p.marker, lat: p.lat, lng: p.lng, radius: p.radius, status: p.status, statusDetail: p.status_detail })));
 });
 
-const RESERVED = new Set(['api', 'assets', 'data', 'vendor']);
+const RESERVED = new Set(['api', 'assets', 'data', 'v', 'vendor']);
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 async function newSlug(name) {
     const base = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'projet';
@@ -440,7 +441,33 @@ const files = { index: false, cacheControl: false }; // keep the header set abov
 app.use('/api', site);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets'), files));
-app.get('/', (req, res) => res.sendFile(path.join(PUBLIC, 'home.html'), { cacheControl: false }));
+
+// Scripts and styles are at /v/<version>/, the same address for all the projects. The version changes with any of the files, so browsers
+// keep them without asking again, and a page never mixes those of two releases. Only the pages themselves are asked for each time.
+function publicFiles() {
+    const files = fs.readdirSync(PUBLIC, { recursive: true, withFileTypes: true }).filter(f => f.isFile() && !f.name.endsWith('.md')).map(f => path.relative(PUBLIC, path.join(f.parentPath ?? f.path, f.name))).sort();
+    const stamps = files.map(f => { const { size, mtimeMs } = fs.statSync(path.join(PUBLIC, f)); return `${f} ${size} ${mtimeMs}`; });
+    return { files, version: crypto.createHash('sha256').update(stamps.join('\n')).digest('hex').slice(0, 12) };
+}
+function sendPage(res, name, root) { // root: relative, from the page to the site
+    const { version } = publicFiles();
+    res.type('html').send(fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/(href|src)="([\w./-]+\.(?:js|css|woff2))"/g, `$1="${root}v/${version}/$2"`));
+}
+const versioned = express.Router({ mergeParams: true });
+versioned.use((req, res, next) => {
+    const { files, version } = publicFiles();
+    req.files = files;
+    req.current = req.params.version === version; // otherwise asked by a page opened before the last deploy: it gets the files of today
+    if (req.current) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    next();
+});
+versioned.get('/files.json', (req, res, next) => { if (req.current) res.json(req.files.filter(f => f !== 'sw.js')); else next(); }); // what sw.js keeps
+versioned.get('/home.html', (req, res) => sendPage(res, 'home.html', ''));
+versioned.get('/map.html', (req, res) => sendPage(res, 'map.html', '../'));
+versioned.use(express.static(PUBLIC, files), (req, res) => res.status(404).set('Cache-Control', 'no-store').json({ error: 'Not found' }));
+app.use('/v/:version', versioned);
+
+app.get('/', (req, res) => sendPage(res, 'home.html', ''));
 app.use(express.static(PUBLIC, files));
 
 app.use('/:slug', (req, res, next) => {
@@ -452,7 +479,7 @@ app.get('/:slug', (req, res) => {
     const [page, query] = req.originalUrl.split('?');
     // relative, because the reverse proxy adds a prefix that the app doesn't know
     if (!page.endsWith('/')) return res.redirect(`${req.slug}/${query ? '?' + query : ''}`);
-    res.sendFile(path.join(PUBLIC, 'map.html'), { cacheControl: false });
+    sendPage(res, 'map.html', '../');
 });
 app.use('/:slug/api', accounts, requireAuth, async (req, res, next) => {
     req.project = await db.get(`SELECT * FROM projects WHERE slug = ? AND archived = 0 AND ${canSee}`, req.slug, isAdmin(req.user), req.user.id);

@@ -1,6 +1,6 @@
 // The 3D view at each of its levels, on files made by project-data.js
 const assert = require('node:assert/strict');
-const { mapReady, soon, title, useBrowser } = require('../helpers/browser');
+const { mapReady, script, soon, title, useBrowser } = require('../helpers/browser');
 const { CENTRE } = require('../helpers/fixtures');
 const { until } = require('../helpers/site');
 
@@ -18,7 +18,7 @@ async function open3D(open, options) {
     await page.getByRole('button', { name: 'Vue 3D' }).click();
     return page;
 }
-const debug = (page, what) => page.evaluate(`import('./view3d.js').then(m => { const s = m.debug3D(); return ${what}; })`);
+const debug = (page, what) => page.evaluate(`import(${script('view3d.js')}).then(m => { const s = m.debug3D(); return ${what}; })`);
 const running = (page, level) => until(() => debug(page, `!!s?.engine && s.level === '${level}'`), `the 3D at level ${level}`, 30);
 async function picture(page) { // how many different colours: an empty picture has one or two
     return page.evaluate(async ([image]) => {

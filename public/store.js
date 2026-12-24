@@ -59,6 +59,11 @@ function writeQueue(queue) {
     if (queue.length) projectStorage.setItem('outbox', JSON.stringify(queue));
     else projectStorage.removeItem('outbox');
 }
+// The last answer of the server, to open the project without network
+function keepState() {
+    try { projectStorage.setItem('state', JSON.stringify(server)); }
+    catch { projectStorage.removeItem('state'); } // full: what is waiting to be sent matters more
+}
 
 function rebuild() {
     if (!server) return;
@@ -76,8 +81,11 @@ const temporaryId = () => 'new-' + Date.now().toString(36) + Math.random().toStr
 function change(type, details) {
     const operation = { type, key: temporaryId(), at: new Date().toISOString(), ...details };
     if (type.startsWith('add')) operation.id = operation.key;
-    try { writeQueue([...readQueue(), operation]); }
-    catch { toast('La mémoire du navigateur est pleine : ce changement n’a pas pu être gardé.', 6000); return null; }
+    const queue = [...readQueue(), operation];
+    try {
+        try { writeQueue(queue); }
+        catch { projectStorage.removeItem('state'); writeQueue(queue); }
+    } catch { toast('La mémoire du navigateur est pleine : ce changement n’a pas pu être gardé.', 6000); return null; }
     rebuild();
     sync();
     return operation.id;
@@ -122,6 +130,7 @@ async function fetchState() {
     const lost = asked && answer.scenario !== asked && server?.scenario === asked;
     server = answer;
     current = answer.scenario;
+    if (session.token) keepState(); // not after a logout
     projectStorage.setItem('scenario', current);
     if (lost) toast('Ce scénario a été supprimé. Voici « ' + scenarioName(current) + ' ».', 6000);
     return true;
@@ -139,9 +148,15 @@ export function sync() {
             offline = false;
         } catch (err) {
             offline = !err.status;
-            if (!server) throw err;
+            if ([403, 404].includes(err.status)) projectStorage.removeItem('state'); // no longer for this person
+            if (!server) {
+                server = err.status !== 401 && canRetry(err) ? JSON.parse(projectStorage.getItem('state')) : null;
+                if (!server) throw err;
+                current = server.scenario;
+                news = true;
+            }
         }
-        if (news || state.offline !== offline || state.pending !== readQueue().length) rebuild();
+        if (news || state?.offline !== offline || state.pending !== readQueue().length) rebuild();
         if (started) followShown();
     });
     const result = last;

@@ -7,6 +7,7 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
   - `/<project>/` is `map.html`, started by `map.js`. `store.js` holds the data, `mapview.js` the Leaflet map, `panels.js` everything the side panel shows, `draw.js` the drawing tool, `table.js` + `xlsx.js` the table and its Excel file, `slope.js` the slope overlay, `zoom.js` the zoom of the wheel and the buttons, `vectors.js` the parcels' canvas and the SVG of the drawings (both not Leaflet's own, so that lines stay sharp during a zoom), `geo.js` measures.
   - `view3d.js` (loaded on demand) has three quality levels. Every device starts with the full one, phones included: don't guess from the type of device. When the 3D is slow, stops, or took the page down the last time, it asks whether to go one level down, and never does it alone. The only exception is the lowest level, `view3d-lite.js`, opened directly when there is no WebGL. Failures go to the server log (`[REPORT]`).
   - `common.js` is shared by both pages: session, `api()`, dialogs, dates, escaping.
+  - `sw.js` is the service worker, which opens the site without network (see "Without network").
 - **Backend**: `server.js` (Express routes), `db.js` (SQLite schema and helpers) and `project-data.js`, a separate process that downloads the map data of a new project.
 - **Nothing is project-specific in the code.** Name, centre, marker and project parcels are in the database; the cadastre, slopes and 3D files are in `data/<project>/`, which is not in git.
 
@@ -48,6 +49,14 @@ One mobile-first, offline-tolerant website with several maps, called projects (A
 ### Sub-path URLs
 The site is not at the root of its domain, and it doesn't know its own prefix. Call the server with `api('/...')` or `apiFetch('/...')` from `common.js`, which add the prefix and the login token (on a map page that is the project's own API). Links in the HTML must be relative. `npm run check` rejects absolute ones.
 
+Scripts and styles are served at `/v/<version>/`, one address for all the projects, that browsers keep for good. `server.js` writes it in the pages (`sendPage`), and the version changes by itself with any file of `public/`. In the HTML, link to `map.js`, not to a versioned address. A page lists every script it imports as `modulepreload`, so that they load at once: `npm run check` tells when the list is wrong.
+
+### Without network
+- `sw.js` keeps the scripts, the projects opened on this device (3D included) and the images of the map already seen. Online, pages and data always come from the server: what is kept is only shown when it fails or takes more than 4 seconds. `store.js` keeps the last state of each project.
+- Logging out erases all of it (`forgetProjects` in `common.js`), except the changes not sent yet. Anything new that is kept on the device must be erased there too.
+- Images are only kept once seen: OpenStreetMap forbids downloading an area in advance. They need `crossorigin`, else the browser counts several MB for each.
+- A new data route that must work without network goes in the list of `sw.js`. Never put `/state` there: `store.js` must know when it is offline.
+
 ### Every change goes through the queue
 Change data with the functions of `store.js` (`addDrawing`, `setNote`...), never with a direct API call. They apply it on screen at once and keep it in the browser until the server has accepted it, which is what makes the site work without network. For a new kind of change, add an entry to `OPERATIONS`. Only scenario actions need to be online.
 
@@ -75,9 +84,10 @@ The database stores UTC. Show dates with `formatDate()`, which uses the `Europe/
 
 ## Tests
 With Node's own test runner (`node:test`). `playwright-core` is the only development dependency, and the server doesn't install it.
-- `tests/*.test.*js` (`npm run check`): the API on a real server with a new database, `db.js`, `project-data.js`, the deploy script, and the logic of the frontend that needs no browser (`store.js`, `geo.js`, `xlsx.js`, `common.js`). `static.test.js` looks for mistakes in the sources: syntax, absolute URLs, missing files, what the Content-Security-Policy would block.
+- `tests/*.test.*js` (`npm run check`): the API on a real server with a new database, `db.js`, `project-data.js`, the deploy script, and the logic of the frontend that needs no browser (`store.js`, `sw.js`, `geo.js`, `xlsx.js`, `common.js`). `static.test.js` looks for mistakes in the sources: syntax, absolute URLs, missing files, what the Content-Security-Policy would block.
 - `tests/browser/` (`npm run test:browser`): the pages in a real browser, on a computer and on a phone, with several people, without network, and in 3D. The files run **one at a time**: don't make them parallel. A failure leaves a screenshot in `test-failures/` (in the CI, in the artifacts of the run).
 - One file only: `node --test tests/content.test.js`, and `--test-name-pattern="..."` for one test. If no browser is found: `npx playwright-core install chromium-headless-shell`.
 - **Nothing touches the network or the real data.** `startSite()` (`helpers/site.js`) makes a site in a temporary folder, `helpers/fake-ign.mjs` stands in for the public map services, and `helpers/fixtures.js` is the fictional commune they describe, in metres around `[48, 7]`. A test that needs an empty map creates a project with `site.addProject()`.
+- The service worker is blocked in the browser tests, except with `open(address, { offlineReady: true })`: Playwright's routes don't see what it asks for.
 - Whatever starts a process or a browser must stop it, even when the tests are interrupted: use `startSite()` and `useBrowser()`, which do.
 - A bug that is fixed gets a test that failed before.

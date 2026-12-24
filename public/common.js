@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 export const BASE = location.pathname.replace(/\/[^\/]*$/, '');
 const onMap = document.body.classList.contains('map-page');
 export const SLUG = onMap ? BASE.split('/').pop() : null;
+const ROOT = (onMap ? BASE.slice(0, -SLUG.length - 1) : BASE) + '/'; // of the site: "/cadastre/"
 
 // ---------- browser storage ----------
 // It is shared by everything on the domain: all our keys start with the name of the site's folder.
@@ -40,6 +41,27 @@ if (SITE === 'cadastre') {
     localStorage.removeItem('heissenstein:token');
     localStorage.removeItem('heissenstein:username');
     Object.keys(localStorage).filter(key => key.startsWith('heissenstein:')).forEach(key => move(key, key));
+}
+
+// ---------- without network ----------
+// sw.js keeps the pages, the projects and the images of the map, store.js the last state of each project
+const KEPT = [ROOT + ' data', ROOT + ' tiles']; // the names that sw.js gives
+const workers = navigator.serviceWorker;
+window.addEventListener('load', () => { workers?.register(ROOT + 'sw.js').catch(() => {}); });
+async function forgetProjects() { // nothing may stay on the device, except what was not sent yet
+    Object.keys(localStorage).filter(key => key.startsWith(SITE + ':') && key.endsWith(':state')).forEach(key => localStorage.removeItem(key));
+    workers?.controller?.postMessage('forget');
+    if (workers) await Promise.all(KEPT.map(name => caches.delete(name))).catch(() => {});
+}
+// Asks for these files of the project if they are not kept yet: sw.js didn't see those loaded before it was there, nor the 3D before it is opened
+export async function keepForLater(paths) {
+    if (!workers || navigator.connection?.saveData) return;
+    await workers.ready;
+    if (!workers.controller) await new Promise(resolve => workers.addEventListener('controllerchange', resolve, { once: true }));
+    for (const path of paths) {
+        if (!session.token) return;
+        if (!await caches.match(`${BASE}/api${path}`, { cacheName: KEPT[0], ignoreVary: true })) await (await apiFetch(path)).arrayBuffer();
+    }
 }
 
 // ---------- session and API ----------
@@ -79,6 +101,7 @@ export async function apiImage(path) { // needs the login, which a plain <img sr
 
 export function openLogin(message = '') {
     if (document.getElementById('login')) return;
+    forgetProjects();
     document.body.insertAdjacentHTML('beforeend', `<dialog id="login"><form>
         <h2>Connexion</h2>
         <p class="muted">${esc(message || 'Un compte est nécessaire pour voir les cartes.')}</p>
@@ -104,8 +127,9 @@ export function openLogin(message = '') {
     });
     dialog.showModal();
 }
-export function logout() {
+export async function logout() {
     saveSession(null);
+    await forgetProjects();
     location.reload(); // nothing may stay on screen
 }
 export function sessionExpired() { // the server no longer accepts the token

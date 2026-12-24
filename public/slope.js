@@ -31,13 +31,13 @@ export async function loadSlope(pane) {
 
     const saved = parseFloat(projectStorage.getItem('slopeMaxDeg'));
     const [[south, west], [north, east]] = meta.bounds;
-    const layer = L.imageOverlay('data:image/gif;base64,R0lGODlhAQABAAAAACw=', meta.bounds, { pane, interactive: false });
-    let busy = false, again = false, shown = null;
+    const layer = L.svgOverlay(canvas, meta.bounds, { pane, interactive: false }); // it takes any element: the canvas itself is on the map
+    let asked = false;
     const slope = {
         layer,
         maxDeg: Number.isFinite(saved) ? Math.min(MAX_RED, Math.max(MIN_RED, saved)) : Math.round(meta.maxDeg || 20),
         color: deg => rgb(Math.min(1, deg / slope.maxDeg)),
-        setMax(deg) { slope.maxDeg = deg; projectStorage.setItem('slopeMaxDeg', deg); draw(); },
+        setMax(deg) { slope.maxDeg = deg; projectStorage.setItem('slopeMaxDeg', deg); if (!asked) { asked = true; requestAnimationFrame(draw); } },
         // Average in degrees over a shape, or null when it is outside of the measured circle
         mean(points) {
             let sum = 0, n = 0;
@@ -51,23 +51,13 @@ export async function loadSlope(pane) {
         }
     };
     function draw() {
-        if (busy) { again = true; return; }
-        busy = true;
-        again = false;
+        asked = false;
         const colors = Array.from({ length: 256 }, (_, v) => slope.color(v / scale)), out = image.data;
         for (let i = 0, j = 0; i < grey.length; i++, j += 4) {
             const color = colors[grey[i]];
             out[j] = color[0]; out[j + 1] = color[1]; out[j + 2] = color[2]; out[j + 3] = alpha[i];
         }
         ctx.putImageData(image, 0, 0);
-        canvas.toBlob(blob => {
-            const old = shown;
-            shown = URL.createObjectURL(blob);
-            layer.setUrl(shown);
-            if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
-            busy = false;
-            if (again) draw();
-        });
     }
     draw();
     return slope;
