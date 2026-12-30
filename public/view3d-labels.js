@@ -33,6 +33,20 @@ export function drawName({ text, main }) { // the picture, and its width on scre
     return { canvas, width: canvas.width / SHARP };
 }
 
+// ---------- position of the user: a dot, and a circle on the ground for how precise it is ----------
+export const ME = 20, ME_COLOR = '#0b63d6'; // as on the 2D map
+export function drawMe() {
+    const [canvas, ctx] = picture(ME, ME);
+    ctx.beginPath(); ctx.arc(ME / 2, ME / 2, ME / 2 - 2, 0, 2 * Math.PI);
+    ctx.fillStyle = ME_COLOR; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
+    return canvas;
+}
+export function meCircle({ x, y, accuracy }, half) { // [[x, y]], closed, kept on the square
+    const inside = v => Math.max(-half, Math.min(half, v));
+    return Array.from({ length: 97 }, (_, i) => [inside(x + accuracy * Math.cos(i * Math.PI / 48)), inside(y + accuracy * Math.sin(i * Math.PI / 48))]);
+}
+
 // signs: [{ x, y (middle of the pin on screen), depth, seen, main, width (of the name), named }]. Sets `named` to 1 (name on the right), -1 (on the left) or 0:
 // the centre of the project first, then the nearest. A name already shown needs a little less room, so that it doesn't flicker.
 const pinBox = s => [s.x - PIN / 2, s.y - PIN / 2, s.x + PIN / 2, s.y + PIN / 2];

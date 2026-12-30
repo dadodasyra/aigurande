@@ -159,6 +159,9 @@ const app3D = {
     startZone: () => panels.add('zone', () => module3D.close3D()),
     onChange: fn => { const stops = [store.onChange(fn), onDraw(fn)]; return () => stops.forEach(stop => stop()); },
     get slope() { return view.slope; },
+    get me() { return view.me; },
+    findMe: view.findMe,
+    onMe: view.onMe,
     report
 };
 

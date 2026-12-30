@@ -5,7 +5,7 @@
 // column of `rays`, whose rows are elevation angles. Then each pixel of the screen reads the ray it is on.
 // Trees and buildings are part of the maps, so they cost nothing more.
 import { treeColor, inRing } from './view3d.js';
-import { NAME, PIN, STEM, arrange, drawName, drawPin, nameLeft, signAt } from './view3d-labels.js';
+import { ME, ME_COLOR, NAME, PIN, STEM, arrange, drawMe, drawName, drawPin, meCircle, nameLeft, signAt } from './view3d-labels.js';
 
 const SKY = [196, 220, 240], EARTH = [122, 106, 84], BASE = -20;
 const HALF_FOV = Math.tan(25 * Math.PI / 180);
@@ -260,7 +260,8 @@ export function createSimple({ stage, world, opts, app, ground, camera: startCam
     }
 
     // ---------- over the picture: names, and the drawing in progress ----------
-    let places = []; // see view3d-labels.js
+    let places = [], me = null; // see view3d-labels.js
+    const dot = drawMe();
     function drawOverlay() {
         const ratio = Math.min(2, window.devicePixelRatio || 1), W = stage.clientWidth, H = stage.clientHeight;
         if (overlay.width !== Math.round(W * ratio) || overlay.height !== Math.round(H * ratio)) { overlay.width = Math.round(W * ratio); overlay.height = Math.round(H * ratio); }
@@ -281,6 +282,18 @@ export function createSimple({ stage, world, opts, app, ground, camera: startCam
                 octx.beginPath(); octx.arc(p[0], p[1], i === at.length - 1 ? 7 : 5, 0, 2 * Math.PI);
                 octx.fillStyle = '#fff'; octx.fill(); octx.strokeStyle = color; octx.lineWidth = 2; octx.stroke();
             });
+        }
+        if (me) {
+            const onGround = ([x, y]) => project(x, y, groundAt(x, y) * opts.exag), middle = onGround([me.x, me.y]);
+            octx.beginPath();
+            let before = null;
+            for (const point of meCircle(me, half)) { // what is behind the camera is left out
+                const p = onGround(point);
+                if (p) { if (before) octx.lineTo(p[0], p[1]); else octx.moveTo(p[0], p[1]); }
+                before = p;
+            }
+            octx.strokeStyle = ME_COLOR; octx.lineWidth = 1.5; octx.stroke();
+            if (middle) octx.drawImage(dot, middle[0] - ME / 2, middle[1] - ME / 2, ME, ME);
         }
         for (const p of places) {
             const foot = project(p.label.x, p.label.y, groundAt(p.label.x, p.label.y) * opts.exag);
@@ -389,6 +402,7 @@ export function createSimple({ stage, world, opts, app, ground, camera: startCam
             places = list.map(label => { const name = drawName(label); return { label, main: label.main, width: label.text ? name.width : 0, named: before.get(label.drawing?.id), pin: drawPin(label), name: name.canvas }; });
             touch();
         },
+        setMe(position) { me = position; if (eye) drawOverlay(); },
         update(what) {
             if (what === 'ground') { buildColors(); touch(); }
             else if (what === 'sketch') { if (eye) drawOverlay(); }

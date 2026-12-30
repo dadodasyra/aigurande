@@ -46,6 +46,7 @@
 @media (max-width: 760px) {
     .v3d-bar { justify-content: space-between; }
     .v3d-tools { position: fixed; left: var(--edge); right: var(--edge); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); justify-content: center; margin: 0; }
+    .v3d-word { display: none; } /* an icon alone, as on the 2D map: three buttons with words are too wide */
     #view3d.drawing .v3d-tools, #view3d.panel-open .v3d-tools { display: none; }
     .v3d-panel, .v3d-info, #view3d.drawing .v3d-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-width: 1px 0 0; border-radius: 10px 10px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
     #view3d.drawing .v3d-panel { bottom: 72px; max-height: 50%; }

@@ -224,31 +224,39 @@ export function select(points, kind) { // outlines what the panel is about; null
 }
 
 // ---------- position of the user ----------
-let me = null, follow = false, watching = false;
+export let me = null; // { lat, lng, accuracy (metres) }, null until it is known
+let shownMe = null, watching = false, wanted = null; // wanted: what to do with the position once it is found
+const meListeners = new Set();
+export const onMe = fn => { meListeners.add(fn); return () => meListeners.delete(fn); };
+const watchMe = () => { if (!watching) { watching = true; map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 5000 }); } };
+export function findMe(then) { // asked by the user: then() is called now if the position is known, or as soon as it is
+    wanted = me ? null : then;
+    if (me) then(me);
+    watchMe();
+}
 export function setupLocation(button) {
     const show = on => { button.setAttribute('aria-pressed', on); button.innerHTML = icon(on ? 'locateOn' : 'locate'); };
     show(false);
     map.on('locationfound', e => {
-        me?.remove();
-        me = L.featureGroup([
+        me = { lat: e.latlng.lat, lng: e.latlng.lng, accuracy: e.accuracy };
+        shownMe?.remove();
+        shownMe = L.featureGroup([
             L.circle(e.latlng, { radius: e.accuracy, pane: 'selection', color: '#0b63d6', weight: 1, fillOpacity: 0.1, interactive: false }),
             L.marker(e.latlng, { icon: L.divIcon({ className: 'map-me', iconSize: [20, 20] }), interactive: false, keyboard: false })
         ]).addTo(map);
         show(true);
-        if (follow) { follow = false; map.flyTo(e.latlng, Math.max(17, map.getZoom()), { duration: 0.6 }); }
+        const then = wanted;
+        wanted = null;
+        then?.(me);
+        meListeners.forEach(fn => fn(me));
     });
     map.on('locationerror', e => {
-        if (!follow) return;
-        follow = false;
         if (e.code === 1) { watching = false; map.stopLocate(); }
+        if (!wanted) return;
+        wanted = null;
         toast(e.code === 1 ? 'La position est bloquée. Autorisez-la dans les réglages du navigateur.' : 'Position introuvable pour l’instant.', 5000);
     });
-    const watch = () => { if (!watching) { watching = true; map.locate({ watch: true, enableHighAccuracy: true, maximumAge: 5000 }); } };
-    button.onclick = () => {
-        follow = true;
-        if (me) { follow = false; map.flyTo(me.getLayers()[1].getLatLng(), Math.max(17, map.getZoom()), { duration: 0.6 }); }
-        watch();
-    };
+    button.onclick = () => findMe(() => map.flyTo([me.lat, me.lng], Math.max(17, map.getZoom()), { duration: 0.6 }));
     // Already allowed on an earlier visit: show it without being asked
-    navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') watch(); }).catch(() => {});
+    navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') watchMe(); }).catch(() => {});
 }

@@ -10,7 +10,7 @@
 // north), satellite.jpg, vectors.json. Local frame: metres east (x), north (y) and up (z) of the centre.
 import { ask, toast } from './common.js';
 import { icon, placeColor, placeIcon, PLACE_ICONS } from './icons.js';
-import { NAME, PIN, STEM, arrange, drawName, drawPin, nameLeft, signAt } from './view3d-labels.js';
+import { ME, ME_COLOR, NAME, PIN, STEM, arrange, drawMe, drawName, drawPin, meCircle, nameLeft, signAt } from './view3d-labels.js';
 
 const LEVELS = ['full', 'light', 'simple'];
 const LEVEL_NAMES = { full: 'complète', light: 'légère', simple: 'simplifiée' };
@@ -53,6 +53,7 @@ function createView(app) {
         <div class="v3d-bar">
             <button type="button" class="btn" data-do="options">${icon('settings')} Options</button>
             <div class="v3d-tools">
+                <button type="button" class="btn" data-do="me" aria-label="Ma position" title="Ma position">${icon('locate')} <span class="v3d-word">Ma position</span></button>
                 <button type="button" class="btn" data-do="recentre">${icon('recentre')} Recentrer</button>
                 <button type="button" class="btn" data-do="zone">${icon('zone')} Dessiner une zone</button>
             </div>
@@ -130,6 +131,7 @@ function createView(app) {
             if (!current()) { made.dispose(); return; }
             engine = made;
             engine.setLabels(labels());
+            engine.setMe(localMe());
             engine.start();
             shownBase = baseKey(); shownDrawings = drawingsKey();
             say('');
@@ -215,6 +217,14 @@ function createView(app) {
     const actions = {
         options: () => togglePanel(panel.hidden),
         recentre: () => { if (engine) { engine.setCamera(defaultCamera()); hideInfo(); } },
+        me: () => app.findMe(() => {
+            if (!engine || root.hidden) return;
+            const me = localMe();
+            if (!me) { toast('Vous êtes en dehors de la zone de la vue 3D.', 5000); return; }
+            const now = engine.getCamera();
+            engine.setCamera({ ...now, x: me.x, y: me.y, distance: Math.min(now.distance, 300) });
+            hideInfo();
+        }),
         zone: () => { hideInfo(); if (phone) togglePanel(false); app.startZone(); },
         close: hide
     };
@@ -252,6 +262,14 @@ function createView(app) {
         }
         return list;
     };
+
+    // Position of the user in local metres, null when it is unknown or outside of the square
+    function localMe() {
+        if (!app.me) return null;
+        const [x, y] = world.toLocal(app.me.lat, app.me.lng);
+        return world.inSquare(x, y) ? { x, y, accuracy: app.me.accuracy } : null;
+    }
+    app.onMe(() => { if (engine) engine.setMe(localMe()); });
 
     // ---------- what changes on the map while the view is open ----------
     const drawingsKey = () => app.drawings().map(d => [d.id, d.color, d.name, d.icon, d.points].join()).join(';');
@@ -737,6 +755,23 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
         map.colorSpace = THREE.SRGBColorSpace;
         return new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, fog: false }));
     }
+    // ---------- position of the user, over everything else so that trees and roofs don't hide it ----------
+    let me = null;
+    const dot = picture(drawMe()), circle = new THREE.LineLoop(keep(new THREE.BufferGeometry()), keep(new THREE.LineBasicMaterial({ color: ME_COLOR, depthTest: false, transparent: true, fog: false })));
+    keep(dot.material.map); keep(dot.material);
+    dot.renderOrder = 9; circle.renderOrder = 8;
+    circle.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 97), 3)); // the points of meCircle
+    circle.frustumCulled = false;
+    dot.visible = circle.visible = false;
+    scene.add(circle, dot);
+    function placeMe() {
+        dot.visible = circle.visible = !!me;
+        if (!me) return;
+        dot.position.set(me.x, groundAt(me.x, me.y) * opts.exag, -me.y);
+        const { position } = circle.geometry.attributes;
+        meCircle(me, half).forEach(([x, y], i) => position.setXYZ(i, x, groundAt(x, y) * opts.exag, -y));
+        position.needsUpdate = true;
+    }
     const spot = new THREE.Vector3();
     function placeSigns() { // always the same size on screen, whatever the distance
         const w = stage.clientWidth || 1, h = stage.clientHeight || 1, perPixel = 2 * Math.tan(camera.fov * Math.PI / 360) / h;
@@ -755,6 +790,10 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
             p.x = (spot.x + 1) / 2 * w;
             p.y = (1 - spot.y) / 2 * h - PIN / 2;
             p.seen = p.depth > 1 && Math.abs(spot.x) < 1.1 && Math.abs(spot.y) < 1.1;
+        }
+        if (me) {
+            const pixel = -spot.copy(dot.position).applyMatrix4(camera.matrixWorldInverse).z * perPixel;
+            dot.scale.set(ME * pixel, ME * pixel, 1);
         }
         arrange(places);
         for (const p of places) { p.pin.visible = p.line.visible = p.seen; p.name.visible = p.seen && !!p.named; if (p.width) p.name.center.set((p.x - nameLeft(p)) / p.width, 0.5 - PIN / 2 / NAME); }
@@ -831,6 +870,7 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
             placeSigns();
             dirty = true;
         },
+        setMe(position) { me = position; placeMe(); placeSigns(); dirty = true; },
         update(what) {
             if (what === 'ground') texture.needsUpdate = true;
             if (what === 'heights') {
@@ -840,6 +880,7 @@ async function createWebgl({ stage, level, world, opts, ground, camera: startCam
                 controls.target.y *= opts.exag / exag; // stay at the same place above the ground
                 camera.position.y *= opts.exag / exag;
                 exag = opts.exag;
+                placeMe();
                 placeSigns();
             }
             walls.visible = roofs.visible = opts.buildings;
