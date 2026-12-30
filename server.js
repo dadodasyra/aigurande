@@ -464,7 +464,10 @@ versioned.use((req, res, next) => {
 versioned.get('/files.json', (req, res, next) => { if (req.current) res.json(req.files.filter(f => f !== 'sw.js')); else next(); }); // what sw.js keeps
 versioned.get('/home.html', (req, res) => sendPage(res, 'home.html', ''));
 versioned.get('/map.html', (req, res) => sendPage(res, 'map.html', '../'));
-versioned.use(express.static(PUBLIC, files), (req, res) => res.status(404).set('Cache-Control', 'no-store').json({ error: 'Not found' }));
+// Not the usual ETag: the first sw.js (24 to 30 December 2026) breaks the page with the files that it is told are the same, and it is still on
+// devices that haven't come back since. With another ETag it downloads them once more, then sw.js is replaced.
+const setHeaders = (res, file, { size, mtimeMs }) => res.set('ETag', `W/"2-${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}"`);
+versioned.use(express.static(PUBLIC, { ...files, setHeaders }), (req, res) => res.status(404).set('Cache-Control', 'no-store').json({ error: 'Not found' }));
 app.use('/v/:version', versioned);
 
 app.get('/', (req, res) => sendPage(res, 'home.html', ''));

@@ -31,13 +31,14 @@ exports.useBrowser = (options, prepareSite = () => {}) => { // prepareSite(site)
 
     suite.test = (name, run) => test(name, { timeout: 90000 }, async () => {
         const pages = [], errors = [];
-        const open = async (address, { as, phone = false, prepare, offlineReady = false, ...more } = {}) => {
+        const open = async (address, { as, phone = false, prepare, offlineReady = false, realCache = false, ...more } = {}) => {
             const { base } = suite.site;
             const context = await browser.newContext({
                 serviceWorkers: offlineReady ? 'allow' : 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris', viewport: { width: 1280, height: 800 }, ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}),
                 storageState: { cookies: [], origins: as ? [{ origin: base, localStorage: [{ name: 'cadastre:token', value: as.token }, { name: 'cadastre:username', value: as.username }] }] : [] }, ...more
             });
-            await context.route(url => url.origin !== base && url.protocol.startsWith('http'), route => /geocodage/.test(route.request().url())
+            // With a route, Playwright adds `Cache-Control: no-cache` to every request, and the server then never answers 304 as it does to real browsers
+            if (!realCache) await context.route(url => url.origin !== base && url.protocol.startsWith('http'), route => /geocodage/.test(route.request().url())
                 ? route.fulfill({ json: ADDRESS, headers: { 'access-control-allow-origin': '*' } }) : route.fulfill({ contentType: 'image/png', body: PIXEL, headers: { 'access-control-allow-origin': '*' } }));
             if (prepare) await context.addInitScript(prepare);
             const page = await context.newPage();

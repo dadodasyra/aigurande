@@ -56,7 +56,9 @@ function page(event, name) {
 const inCode = async (version, file) => await caches.has(CODE + version) ? (await caches.open(CODE + version)).match(address(version, file), { ignoreVary: true }) : undefined;
 const code = async (version, file) => await inCode(version, file) || (await download(version, file)).response.clone();
 
-// A release changes few files: those of the previous one are used again when the server says that they are the same
+// A release changes few files: those of the previous one are used again when the server says that they are the same.
+// As a new Response: the kept one has the address of its own release, which is where the browser would look for the modules that a script
+// imports. The page would then run some modules twice, one of each release, and stop.
 const downloads = new Map(); // the page and keepCode() ask for the same files at the same time
 function download(version, file) {
     const url = address(version, file);
@@ -66,7 +68,7 @@ function download(version, file) {
             for (const cache of await codeCaches()) old ||= await inCode(cache.slice(CODE.length), file);
             const etag = old?.headers.get('etag'), res = await fetch(url, etag ? { headers: { 'If-None-Match': etag } } : {});
             const current = /immutable/.test(res.headers.get('cache-control')); // not if the site was updated again meanwhile
-            return { response: res.status === 304 ? old : res, current };
+            return { response: res.status === 304 ? new Response(await old.blob(), { headers: old.headers }) : res, current };
         })();
         downloads.set(url, asked);
         asked.then(({ response }) => { if (!response.ok) downloads.delete(url); }, () => downloads.delete(url));

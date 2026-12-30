@@ -28,10 +28,14 @@ const freePort = () => new Promise((resolve, reject) => {
     const probe = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
 
-// projects: slugs of projects that are already built. env: more variables for the server.
-async function startSite({ projects = ['one', 'two'], env = {} } = {}) {
+// projects: slugs of projects that are already built. env: more variables for the server. copy: runs a copy of the code, in site.code, that a test can change
+async function startSite({ projects = ['one', 'two'], env = {}, copy = false } = {}) {
     const cwd = temporaryFolder(), port = await freePort(), base = `http://127.0.0.1:${port}`;
-    const site = { base, cwd, log: '' };
+    const site = { base, cwd, log: '', code: copy ? temporaryFolder() : ROOT };
+    if (copy) {
+        for (const name of ['server.js', 'db.js', 'project-data.js', 'package.json', 'assets', 'public']) fs.cpSync(path.join(ROOT, name), path.join(site.code, name), { recursive: true });
+        fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(site.code, 'node_modules'));
+    }
     let server = null;
 
     // Direct access to the database, to prepare something or to look at what is really saved
@@ -76,7 +80,7 @@ async function startSite({ projects = ['one', 'two'], env = {} } = {}) {
     };
 
     site.start = async () => {
-        server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+        server = spawn(process.execPath, [path.join(site.code, 'server.js')], {
             cwd, detached: true, // in its own group, with the preparation of projects that it may have started
             env: { ...process.env, NODE_OPTIONS: FAKE_IGN, PORT: port, SECRET_KEY: 'test', DEFAULT_ADMIN_PASSWORD: ADMIN_PASSWORD, ...env }
         });
